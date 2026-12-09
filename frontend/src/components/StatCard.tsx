@@ -1,38 +1,38 @@
 import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 export type StatCardTone = 'indigo' | 'emerald' | 'amber' | 'rose' | 'sky';
 
 interface StatCardProps {
   title: string;
-  value: string;
+  value: ReactNode;
   subtitle?: string;
   icon: LucideIcon;
   tone?: StatCardTone;
 }
 
 const TONE_CLASSES: Record<StatCardTone, string> = {
-  indigo: 'bg-indigo-50 text-indigo-600',
-  emerald: 'bg-emerald-50 text-emerald-600',
-  amber: 'bg-amber-50 text-amber-600',
-  rose: 'bg-rose-50 text-rose-600',
-  sky: 'bg-sky-50 text-sky-600',
+  indigo: 'text-primary',
+  emerald: 'text-success',
+  amber: 'text-warning',
+  rose: 'text-error',
+  sky: 'text-secondary',
 };
 
+/**
+ * Reference-style summary card: small label + large Source Code Pro figure.
+ * Pages being rewritten to the reference layouts inline this pattern; this
+ * shared component remains for any call site not yet migrated.
+ */
 export function StatCard({ title, value, subtitle, icon: Icon, tone = 'indigo' }: StatCardProps) {
   return (
-    <div className="flex items-start gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <span
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${TONE_CLASSES[tone]}`}
-      >
-        <Icon className="h-5 w-5" aria-hidden="true" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-slate-500">{title}</p>
-        <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-slate-900">
-          {value}
-        </p>
-        {subtitle ? <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p> : null}
+    <div className="flex h-full flex-col justify-between gap-1 rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-label text-label-md text-on-surface-variant">{title}</span>
+        <Icon className="h-5 w-5 text-primary" aria-hidden="true" />
       </div>
+      <span className={`font-mono text-display-sm tabular-nums ${TONE_CLASSES[tone]}`}>{value}</span>
+      {subtitle ? <span className="font-body text-body-sm text-on-surface-variant">{subtitle}</span> : null}
     </div>
   );
 }

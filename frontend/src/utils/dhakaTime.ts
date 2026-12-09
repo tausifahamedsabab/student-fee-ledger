@@ -48,6 +48,28 @@ export function formatDhakaDateTime(value: string | Date): string {
   return dateTimeFormatter.format(toDate(value));
 }
 
+const dhakaPartsFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: DHAKA_TIME_ZONE,
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
+/**
+ * e.g. "09 Dec 2026, 3:45 PM (BST)" — the design-guideline timestamp format
+ * (`DD MMM YYYY, h:mm A (BST)`), always Asia/Dhaka regardless of the
+ * viewer's local timezone.
+ */
+export function formatDhaka(value: string | Date): string {
+  const parts = dhakaPartsFormatter.formatToParts(toDate(value));
+  const get = (type: string): string =>
+    parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('day')} ${get('month')} ${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()} (BST)`;
+}
+
 /**
  * `YYYY-MM-DD` (Dhaka calendar date) for an instant — the value format used
  * by `<input type="date">` and by the daily-collection API query.
@@ -66,6 +88,29 @@ export function toDhakaDateInputValue(value: Date = new Date()): string {
 
 export function getTodayDhakaDateInputValue(): string {
   return toDhakaDateInputValue(new Date());
+}
+
+/** Today's Asia/Dhaka business date as `YYYY-MM-DD`. */
+export function todayInDhaka(): string {
+  return getTodayDhakaDateInputValue();
+}
+
+/**
+ * Convert a UI-entered Dhaka date + time (`YYYY-MM-DD`, `HH:MM[:SS]`) into
+ * an ISO timestamp with an explicit `+06:00` offset, e.g.
+ * `dhakaInputToIso('2026-12-09', '15:45')` → `'2026-12-09T15:45:00+06:00'`.
+ * The browser's local timezone is never consulted. Throws on invalid input.
+ */
+export function dhakaInputToIso(dateStr: string, timeStr: string): string {
+  if (!isValidDateInputValue(dateStr)) {
+    throw new Error(`Invalid Dhaka date input value: ${dateStr}`);
+  }
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(timeStr.trim());
+  if (!match) {
+    throw new Error(`Invalid time input value: ${timeStr}`);
+  }
+  const seconds = match[3] ?? '00';
+  return `${dateStr}T${match[1]}:${match[2]}:${seconds}+06:00`;
 }
 
 export function isValidDateInputValue(value: string): boolean {

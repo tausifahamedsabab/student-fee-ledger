@@ -1,6 +1,7 @@
-import { AlertTriangle, ArrowRight, Building, Inbox, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { MSIcon } from './MSIcon';
+import { SECONDARY_BUTTON_CLASSES } from './formClasses';
 
 interface EmptyStateProps {
   title: string;
@@ -8,17 +9,18 @@ interface EmptyStateProps {
   action?: ReactNode;
 }
 
+/** Reference empty state: muted icon disc, title, helper text. */
 export function EmptyState({ title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center px-6 py-12 text-center">
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-        <Inbox className="h-6 w-6" aria-hidden="true" />
+    <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-container-low text-on-surface-variant">
+        <MSIcon name="inbox" className="text-[24px]" />
       </span>
-      <h3 className="mt-4 text-sm font-semibold text-slate-800">{title}</h3>
+      <h3 className="mt-2 font-headline text-title-md text-on-surface">{title}</h3>
       {description ? (
-        <p className="mt-1 max-w-sm text-sm text-slate-500">{description}</p>
+        <p className="max-w-prose font-body text-body-sm text-on-surface-variant">{description}</p>
       ) : null}
-      {action ? <div className="mt-4">{action}</div> : null}
+      {action ? <div className="mt-3">{action}</div> : null}
     </div>
   );
 }
@@ -30,22 +32,19 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
  */
 export function NoBranchEmptyState() {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-col items-center px-6 py-12 text-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-500">
-          <Building className="h-6 w-6" aria-hidden="true" />
+    <div className="rounded-xl border border-outline-variant bg-surface-container-lowest">
+      <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-secondary-container text-on-secondary-container">
+          <MSIcon name="storefront" className="text-[24px]" />
         </span>
-        <h3 className="mt-4 text-sm font-semibold text-slate-800">No branches yet</h3>
-        <p className="mt-1 max-w-sm text-sm text-slate-500">
+        <h3 className="mt-2 font-headline text-title-md text-on-surface">No branches yet</h3>
+        <p className="max-w-prose font-body text-body-sm text-on-surface-variant">
           This workspace has no branches. Create your first branch in Setup to
           start admitting students and collecting fees.
         </p>
-        <Link
-          to="/setup"
-          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500"
-        >
+        <Link to="/setup" className={`${SECONDARY_BUTTON_CLASSES} mt-3`}>
           Create a branch in Setup
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          <MSIcon name="arrow_forward" className="text-[18px]" />
         </Link>
       </div>
     </div>
@@ -57,21 +56,18 @@ interface ErrorStateProps {
   onRetry?: () => void;
 }
 
+/** Reference error state panel (cloud_off icon + Retry). */
 export function ErrorState({ message, onRetry }: ErrorStateProps) {
   return (
-    <div role="alert" className="flex flex-col items-center px-6 py-12 text-center">
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-500">
-        <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+    <div role="alert" className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-error-container text-error">
+        <MSIcon name="cloud_off" className="text-[24px]" />
       </span>
-      <h3 className="mt-4 text-sm font-semibold text-slate-800">Something went wrong</h3>
-      <p className="mt-1 max-w-sm text-sm text-slate-500">{message}</p>
+      <h3 className="mt-2 font-headline text-title-md text-on-surface">Connection error</h3>
+      <p className="max-w-prose font-body text-body-md text-on-surface-variant">{message}</p>
       {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-4 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-        >
-          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+        <button type="button" onClick={onRetry} className={`${SECONDARY_BUTTON_CLASSES} mt-3`}>
+          <MSIcon name="refresh" className="text-[18px]" />
           Try again
         </button>
       ) : null}
@@ -89,17 +85,17 @@ export function ErrorBanner({ message, onRetry }: ErrorBannerProps) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+      className="flex items-start gap-3 rounded-xl border border-error bg-error-container/40 px-4 py-3"
     >
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" aria-hidden="true" />
-      <p className="flex-1">{message}</p>
+      <MSIcon name="error" className="mt-0.5 shrink-0 text-[20px] text-error" />
+      <p className="flex-1 font-body text-body-md text-on-error-container">{message}</p>
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-error/50 bg-surface-container-lowest px-3 py-1 font-label text-label-sm text-on-error-container hover:bg-error-container"
         >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <MSIcon name="refresh" className="text-[16px]" />
           Retry
         </button>
       ) : null}
@@ -111,11 +107,12 @@ interface InfoBannerProps {
   children: ReactNode;
 }
 
-/** Neutral notice (e.g. "demo data" / domain notes). */
+/** Neutral notice (e.g. domain notes); surface-container-low callout per the reference. */
 export function InfoBanner({ children }: InfoBannerProps) {
   return (
-    <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-sm text-indigo-900">
-      {children}
+    <div className="flex items-start gap-2 rounded-xl border border-outline-variant/60 bg-surface-container-low px-4 py-3">
+      <MSIcon name="info" className="mt-0.5 shrink-0 text-[18px] text-primary" />
+      <div className="font-body text-body-sm text-on-surface-variant">{children}</div>
     </div>
   );
 }

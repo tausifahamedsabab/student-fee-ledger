@@ -4,7 +4,7 @@ import { EmptyState, ErrorState } from './StateViews';
 export interface DataTableColumn<T> {
   key: string;
   header: ReactNode;
-  /** Cell renderer. Defaults to "[key]" lookup is intentionally not supported — always provide render for clarity/typing. */
+  /** Cell renderer. Always provide render for clarity/typing. */
   render: (row: T) => ReactNode;
   align?: 'left' | 'right' | 'center';
   className?: string;
@@ -33,6 +33,11 @@ const ALIGN_CLASSES: Record<'left' | 'right' | 'center', string> = {
   center: 'text-center',
 };
 
+/**
+ * Reference table (table-standard): white container, hairline border,
+ * surface-container-low header row, Title Case headers, hover highlight.
+ * Currency cells should render with `font-mono tabular-nums` (mono-md).
+ */
 export function DataTable<T>({
   columns,
   rows,
@@ -48,75 +53,75 @@ export function DataTable<T>({
   skeletonRows = 5,
 }: DataTableProps<T>) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="overflow-x-auto">
-        <table className="min-w-full text-sm" aria-busy={loading}>
-          {caption ? <caption className="sr-only">{caption}</caption> : null}
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-              {columns.map((column) => (
-                <th
-                  key={column.key}
-                  scope="col"
-                  className={`whitespace-nowrap px-4 py-3 ${ALIGN_CLASSES[column.align ?? 'left']} ${column.headerClassName ?? ''}`}
-                >
-                  {column.header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading ? (
-              <tr>
-                <td colSpan={columns.length} className="px-4 py-6">
-                  <div className="space-y-3" aria-label="Loading">
-                    {Array.from({ length: skeletonRows }, (_, index) => (
-                      <div
-                        key={index}
-                        className="h-4 animate-pulse rounded bg-slate-100"
-                        style={{ width: `${92 - index * 7}%` }}
-                      />
-                    ))}
-                  </div>
-                </td>
-              </tr>
-            ) : error ? (
-              <tr>
-                <td colSpan={columns.length}>
-                  <ErrorState message={error} onRetry={onRetry} />
-                </td>
-              </tr>
-            ) : rows.length === 0 ? (
-              <tr>
-                <td colSpan={columns.length}>
-                  <EmptyState
-                    title={emptyTitle}
-                    description={emptyDescription}
-                    action={emptyAction}
-                  />
-                </td>
-              </tr>
-            ) : (
-              rows.map((row) => (
-                <tr
-                  key={rowKey(row)}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`text-slate-700 ${onRowClick ? 'cursor-pointer hover:bg-indigo-50/50' : 'hover:bg-slate-50'}`}
-                >
-                  {columns.map((column) => (
-                    <td
-                      key={column.key}
-                      className={`whitespace-nowrap px-4 py-3.5 ${ALIGN_CLASSES[column.align ?? 'left']} ${column.className ?? ''}`}
-                    >
-                      {column.render(row)}
-                    </td>
+    <div className="w-full overflow-x-auto rounded-xl border border-outline-variant bg-surface-container-lowest">
+      <table className="w-full border-collapse text-left" aria-busy={loading}>
+        {caption ? <caption className="sr-only">{caption}</caption> : null}
+        <thead className="border-b border-outline-variant bg-surface-container-low">
+          <tr>
+            {columns.map((column) => (
+              <th
+                key={column.key}
+                scope="col"
+                className={`whitespace-nowrap px-4 py-2 font-label text-label-sm text-on-surface-variant ${ALIGN_CLASSES[column.align ?? 'left']} ${column.headerClassName ?? ''}`}
+              >
+                {column.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-outline-variant/60">
+          {loading ? (
+            <tr>
+              <td colSpan={columns.length} className="px-4 py-6">
+                <div className="space-y-3" aria-label="Loading">
+                  {Array.from({ length: skeletonRows }, (_, index) => (
+                    <div
+                      key={index}
+                      className="h-4 animate-pulse rounded bg-surface-container"
+                      style={{ width: `${92 - index * 7}%` }}
+                    />
                   ))}
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                </div>
+              </td>
+            </tr>
+          ) : error ? (
+            <tr>
+              <td colSpan={columns.length}>
+                <ErrorState message={error} onRetry={onRetry} />
+              </td>
+            </tr>
+          ) : rows.length === 0 ? (
+            <tr>
+              <td colSpan={columns.length}>
+                <EmptyState
+                  title={emptyTitle}
+                  description={emptyDescription}
+                  action={emptyAction}
+                />
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => (
+              <tr
+                key={rowKey(row)}
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                className={`text-on-surface-variant transition-colors duration-100 ${
+                  onRowClick ? 'cursor-pointer hover:bg-surface-container-low/60' : 'hover:bg-surface-container-low/40'
+                }`}
+              >
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    className={`whitespace-nowrap px-4 py-2 ${ALIGN_CLASSES[column.align ?? 'left']} ${column.className ?? ''}`}
+                  >
+                    {column.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
