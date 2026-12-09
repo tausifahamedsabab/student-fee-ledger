@@ -57,6 +57,12 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 Title = "Duplicate or conflicting resource",
                 Detail = duplicate.Message,
             },
+            BusinessRuleException businessRule => new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = "Business rule violated",
+                Detail = businessRule.Message,
+            },
             DomainException domain => new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,

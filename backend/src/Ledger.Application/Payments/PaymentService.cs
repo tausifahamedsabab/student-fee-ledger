@@ -190,7 +190,7 @@ public sealed class PaymentService : IPaymentService
             var payment = await _payments.GetByIdAsync(request.PaymentId, cancellationToken);
             if (payment?.IsReversed == true)
             {
-                throw new DomainException("This payment has already been reversed.");
+                throw new BusinessRuleException("This payment has already been reversed.");
             }
 
             throw;

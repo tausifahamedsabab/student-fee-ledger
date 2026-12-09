@@ -18,19 +18,30 @@ builder.Services.Configure<JsonOptions>(options =>
     options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+// Swagger (OpenAPI + UI) for Development. The built-in OpenAPI document
+// above is preserved; Swagger UI is not exposed in Production.
+builder.Services.AddSwaggerGen();
 // RFC 7807 ProblemDetails for all unhandled/application errors.
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-// CORS for the browser frontend. Precedence: CORS_ALLOWED_ORIGINS
-// environment variable (comma-separated, e.g. your Vercel origin in
-// production) > "Cors:AllowedOrigins" configuration > local Vite defaults.
-var corsOriginsFromEnv = Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS");
-var corsOrigins = !string.IsNullOrWhiteSpace(corsOriginsFromEnv)
-    ? corsOriginsFromEnv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    : builder.Configuration
-        .GetSection("Cors:AllowedOrigins")
-        .Get<string[]>()
-        ?? ["http://localhost:5173", "http://localhost:4173"];
+// CORS for the browser frontend. Precedence: Cors__AllowedOrigins
+// environment variable (comma-separated, trimmed) > CORS_ALLOWED_ORIGINS
+// (existing deployments) > "Cors:AllowedOrigins" configuration section >
+// local Vite defaults (which always include http://localhost:5173).
+string[] SplitOrigins(string? value) => string.IsNullOrWhiteSpace(value)
+    ? []
+    : value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+var corsOriginsFromKey = SplitOrigins(builder.Configuration["Cors:AllowedOrigins"]);
+var corsOriginsFromEnv = SplitOrigins(Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS"));
+var corsOrigins = corsOriginsFromKey.Length > 0
+    ? corsOriginsFromKey
+    : corsOriginsFromEnv.Length > 0
+        ? corsOriginsFromEnv
+        : builder.Configuration
+            .GetSection("Cors:AllowedOrigins")
+            .Get<string[]>()
+            ?? ["http://localhost:5173", "http://localhost:4173"];
 builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy => policy
         .WithOrigins(corsOrigins)
@@ -52,6 +63,9 @@ app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "Student Fee Ledger API"));
 }
 
 app.UseHttpsRedirection();
@@ -67,6 +81,12 @@ app.MapHealthChecks("/health/live", new HealthCheckOptions
     Predicate = check => check.Tags.Contains("live"),
 });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+});
+// Plain /health reports readiness (database + Redis), for platforms and
+// tooling that probe a single conventional endpoint.
+app.MapHealthChecks("/health", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
 });

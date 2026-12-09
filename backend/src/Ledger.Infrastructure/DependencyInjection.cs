@@ -22,28 +22,34 @@ public static class DependencyInjection
 {
     /// <summary>
     /// Registers Infrastructure services. The DbContext is only registered
-    /// when a <c>DefaultConnection</c> connection string is configured, so
-    /// the API can still start (without database-backed endpoints) before
-    /// PostgreSQL is provisioned.
+    /// when a PostgreSQL connection string is configured — preferred key
+    /// <c>ConnectionStrings:Postgres</c> (<c>ConnectionStrings__Postgres</c>),
+    /// falling back to the existing <c>ConnectionStrings:DefaultConnection</c>
+    /// for backward compatibility — so the API can still start (without
+    /// database-backed endpoints) before PostgreSQL is provisioned.
     /// </summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<IClock, SystemClock>();
 
-        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        var connectionString = configuration.GetConnectionString("Postgres")
+            ?? configuration.GetConnectionString("DefaultConnection");
         if (!string.IsNullOrWhiteSpace(connectionString))
         {
             services.AddDbContext<LedgerDbContext>(options =>
                 options.UseNpgsql(connectionString));
         }
 
-        // Redis is registered only when configured (ConnectionStrings:Redis;
-        // in Docker this is the `redis` Compose service). It is for caching
-        // only: correctness (receipt numbering, concurrency) always comes
-        // from PostgreSQL — never from Redis (project rule). AbortOnConnectFail
+        // Redis is registered only when configured — preferred key
+        // Redis:ConnectionString (Redis__ConnectionString), falling back to
+        // ConnectionStrings:Redis for backward compatibility (in Docker this
+        // is the `redis` Compose service). It is for caching only:
+        // correctness (receipt numbering, concurrency) always comes from
+        // PostgreSQL — never from Redis (project rule). AbortOnConnectFail
         // is forced off so a briefly unavailable Redis cannot stop the API
         // from starting; the multiplexer reconnects in the background.
-        var redisConnectionString = configuration.GetConnectionString("Redis");
+        var redisConnectionString = configuration["Redis:ConnectionString"]
+            ?? configuration.GetConnectionString("Redis");
         if (!string.IsNullOrWhiteSpace(redisConnectionString))
         {
             services.AddSingleton<IConnectionMultiplexer>(_ =>

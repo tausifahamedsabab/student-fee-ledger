@@ -149,7 +149,20 @@ List responses use the envelope
       fresh baseline for the new schema after confirming the dev/test
       databases contained only generated test data (they were dropped
       and recreated; no deployed databases exist).
-16. **End-to-end browser tests (Playwright):** one serial spec
+16. **B1 scaffold compatibility (additive aliases, no renames):**
+    PostgreSQL reads `ConnectionStrings:Postgres` first, falling back to
+    `ConnectionStrings:DefaultConnection`; Redis reads
+    `Redis:ConnectionString` first, falling back to
+    `ConnectionStrings:Redis` — existing Compose/CI/test configuration is
+    untouched. Swagger UI (Swashbuckle) is Development‑only alongside the
+    existing OpenAPI document. CORS precedence: `Cors__AllowedOrigins`
+    (single comma‑separated env var, trimmed) > `CORS_ALLOWED_ORIGINS` >
+    config section > localhost defaults. `BusinessRuleException`
+    (Domain layer, derives from `DomainException`) is the named 422 type;
+    both map consistently in the exception handler, and existing
+    `DomainException` throws are preserved. Plain `GET /health` reports
+    readiness (same checks as `/health/ready`); `/health/live` unchanged.
+17. **End-to-end browser tests (Playwright):** one serial spec
     (`frontend/e2e/workflows.spec.ts`) drives the real UI against the
     real Docker Compose API/PostgreSQL — no mocked responses — on desktop
     Chromium and Pixel 7 projects. Tests share records created earlier in

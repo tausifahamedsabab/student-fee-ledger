@@ -5,7 +5,7 @@ namespace Ledger.Domain.Common;
 /// Invalid arguments use <see cref="ArgumentException"/> instead; the API
 /// layer will later translate both into RFC 7807 ProblemDetails.
 /// </summary>
-public sealed class DomainException : Exception
+public class DomainException : Exception
 {
     public DomainException(string message)
         : base(message)

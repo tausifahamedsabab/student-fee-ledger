@@ -412,6 +412,10 @@ public class ApiEndpointTests
         var ready = await client.GetAsync("/health/ready");
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         Assert.Contains("Healthy", await ready.Content.ReadAsStringAsync());
+
+        var plain = await client.GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
+        Assert.Contains("Healthy", await plain.Content.ReadAsStringAsync());
     }
 
     [Fact]

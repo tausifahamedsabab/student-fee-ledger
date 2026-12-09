@@ -85,7 +85,8 @@ curl http://localhost:8080/health/ready   # {"status":"Healthy",...}
 - Managed‑service alternative: any Docker host (Render/Railway/Fly/Coolify
   style) can run `backend/Dockerfile` directly with these environment
   variables pointing at managed PostgreSQL/Redis:
-  `ConnectionStrings__DefaultConnection`, `ConnectionStrings__Redis`
+  `ConnectionStrings__Postgres` (fallback: `ConnectionStrings__DefaultConnection`),
+  `Redis__ConnectionString` (fallback: `ConnectionStrings__Redis`)
   (`... ,abortConnect=false`), `CORS_ALLOWED_ORIGINS` (comma‑separated
   exact frontend origins), `Database__AutoMigrate=true`,
   `ASPNETCORE_ENVIRONMENT=Production`, `ASPNETCORE_URLS=http://+:8080`.
@@ -113,12 +114,12 @@ rewrite; API calls always go to the absolute `VITE_API_BASE_URL`.
 
 | Symptom | Check |
 | --- | --- |
-| `/health/ready` returns 503 / `Unhealthy` | `database` check: `ConnectionStrings__DefaultConnection` reachable? `redis` check: `ConnectionStrings__Redis` (password if set)? `docker compose logs api` |
+| `/health/ready` returns 503 / `Unhealthy` | `database` check: `ConnectionStrings__Postgres` (or `__DefaultConnection`) reachable? `redis` check: `Redis__ConnectionString` (or `ConnectionStrings__Redis`, password if set)? `docker compose logs api` |
 | API starts but tables missing | Migrations are manual locally / gated in production: set `Database__AutoMigrate=true` or run `dotnet ef database update` (below) |
 | Browser CORS errors | `CORS_ALLOWED_ORIGINS` must exactly match the frontend origin (scheme + host + port, no trailing slash); precedence: env var > `Cors:AllowedOrigins` config |
 | `docker compose -f docker-compose.prod.yml` interpolation errors | Required env vars are unset — the `:?` guards fail fast by design |
 | Frontend calls `localhost:8080` in production | `VITE_API_BASE_URL` was not set at build time (Vercel env vars apply to new deployments/builds) |
-| Local `dotnet run` has no database | Connection strings now come only from the environment — export `ConnectionStrings__DefaultConnection` / `ConnectionStrings__Redis`, or use Docker Compose |
+| Local `dotnet run` has no database | Connection strings now come only from the environment — export `ConnectionStrings__Postgres` / `Redis__ConnectionString` (legacy `__DefaultConnection` / `ConnectionStrings__Redis` also work), or use Docker Compose |
 
 ## Database migrations
 
@@ -201,8 +202,8 @@ npm test               # Vitest unit tests
 - Secrets come from the environment (root `.env` locally; your deployment
   platform in production). The credential strings committed in
   `appsettings.json`/the design‑time factory are development placeholders
-  matching `.env.example` — override `ConnectionStrings__DefaultConnection`
-  and `ConnectionStrings__Redis` anywhere real. Never commit a filled `.env`.
+  matching `.env.example` — override `ConnectionStrings__Postgres`
+  and `Redis__ConnectionString` anywhere real. Never commit a filled `.env`.
 - CORS allows only the configured origins (`Cors:AllowedOrigins`, default
   the Vite dev/preview origins on localhost).
 - The API serves plain HTTP on 8080 locally; terminate TLS at a reverse
