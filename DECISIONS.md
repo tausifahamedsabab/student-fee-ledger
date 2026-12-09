@@ -469,3 +469,21 @@ for current behavior:
     API's Npgsql pool until the API container was restarted — pool/connection
     limits must be revisited before any larger run. Receipt-gap check:
     PASS (2,146 distinct serials 1–2146, 0 missing, counter 2146).
+
+39. **Redis cache namespace isolation (F1):** cache keys are prefixed
+    inside `RedisCacheService` with a deterministic namespace resolved
+    in DI: an explicit `Cache:Namespace` configuration wins; otherwise
+    a `db<hash>:` prefix derived from the PostgreSQL connection string
+    (same database → same prefix across instances/restarts, different
+    databases → different prefixes); otherwise `default:`. Logical keys
+    (`branches:all`/`programs:all`), TTL, serialization, and invalidation
+    are unchanged within a namespace. This matters because integration
+    tests use a separate test database: before isolation, test fixtures
+    populated the shared Redis with test-database rows that the
+    application (different database, same Redis) then served — verified
+    live in the submission check, where a phantom cached branch appeared
+    against an empty application database. Integration factories now set
+    an explicit `integration-tests` namespace, and a cross-database
+    regression test proves two namespaces sharing one Redis cannot read
+    each other's entries. Production behaviour is unchanged apart from
+    the key prefix.

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using StackExchange.Redis;
 
 namespace Ledger.IntegrationTests;
@@ -28,12 +29,17 @@ public class RedisCacheIntegrationTests
 
     private sealed class CacheFactory(
         string postgresConnectionString,
-        string? redisConnectionString) : WebApplicationFactory<Program>
+        string? redisConnectionString,
+        string cacheNamespace = "integration-tests") : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Postgres", postgresConnectionString);
+            // Explicit deterministic namespace: integration tests must never
+            // read or pollute the application's cache entries when both share
+            // one Redis instance (see F1 / DECISIONS §39).
+            builder.UseSetting("Cache:Namespace", cacheNamespace);
             if (redisConnectionString is not null)
             {
                 builder.UseSetting("Redis:ConnectionString", redisConnectionString);
@@ -96,15 +102,15 @@ public class RedisCacheIntegrationTests
 
         var firstGet = await client.GetAsync("/api/branches?pageSize=100");
         Assert.Equal(HttpStatusCode.OK, firstGet.StatusCode);
-        Assert.True((await db.StringGetAsync("branches:all")).HasValue, "branches:all should be cached after GET");
+        Assert.True((await db.StringGetAsync("integration-tests:branches:all")).HasValue, "branches:all should be cached after GET");
 
         var created = await CreateBranchAsync(client);
-        Assert.False((await db.StringGetAsync("branches:all")).HasValue, "branches:all must be invalidated after create");
+        Assert.False((await db.StringGetAsync("integration-tests:branches:all")).HasValue, "branches:all must be invalidated after create");
 
         var secondGet = await client.GetFromJsonAsync<PagedResponse<BranchResponse>>(
             "/api/branches?pageSize=100", JsonOptions);
         Assert.Contains(secondGet!.Items, b => b.Id == created.Id);
-        Assert.True((await db.StringGetAsync("branches:all")).HasValue, "branches:all should be re-cached after GET");
+        Assert.True((await db.StringGetAsync("integration-tests:branches:all")).HasValue, "branches:all should be re-cached after GET");
     }
 
     [Fact]
@@ -122,7 +128,7 @@ public class RedisCacheIntegrationTests
 
         var prime = await client.GetAsync("/api/programs?pageSize=100");
         Assert.Equal(HttpStatusCode.OK, prime.StatusCode);
-        Assert.True((await db.StringGetAsync("programs:all")).HasValue);
+        Assert.True((await db.StringGetAsync("integration-tests:programs:all")).HasValue);
 
         var createResponse = await client.PostAsJsonAsync(
             "/api/programs",
@@ -132,16 +138,16 @@ public class RedisCacheIntegrationTests
             JsonOptions);
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var program = (await createResponse.Content.ReadFromJsonAsync<ProgramResponse>(JsonOptions))!;
-        Assert.False((await db.StringGetAsync("programs:all")).HasValue, "programs:all must be invalidated after program create");
+        Assert.False((await db.StringGetAsync("integration-tests:programs:all")).HasValue, "programs:all must be invalidated after program create");
 
         await client.GetAsync("/api/programs?pageSize=100");
-        Assert.True((await db.StringGetAsync("programs:all")).HasValue);
+        Assert.True((await db.StringGetAsync("integration-tests:programs:all")).HasValue);
 
         var course = Assert.Single(program.Courses);
         var patch = await client.PatchAsJsonAsync(
             $"/api/courses/{course.Id}", new UpdateCourseFeeRequest(4321L), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
-        Assert.False((await db.StringGetAsync("programs:all")).HasValue, "programs:all must be invalidated after fee patch");
+        Assert.False((await db.StringGetAsync("integration-tests:programs:all")).HasValue, "programs:all must be invalidated after fee patch");
 
         var list = await client.GetFromJsonAsync<PagedResponse<ProgramResponse>>(
             "/api/programs?pageSize=100", JsonOptions);
@@ -166,7 +172,7 @@ public class RedisCacheIntegrationTests
 
         // Poison the cache entry with malformed JSON (simulates corruption
         // or a payload written by an incompatible DTO shape).
-        await db.StringSetAsync("branches:all", "{ this is not valid json");
+        await db.StringSetAsync("integration-tests:branches:all", "{ this is not valid json");
 
         var list = await client.GetFromJsonAsync<PagedResponse<BranchResponse>>(
             "/api/branches?pageSize=100", JsonOptions);
@@ -175,7 +181,7 @@ public class RedisCacheIntegrationTests
 
         // The corrupt entry was treated as a miss and replaced with a valid
         // payload by the normal cache-aside write.
-        var recached = await db.StringGetAsync("branches:all");
+        var recached = await db.StringGetAsync("integration-tests:branches:all");
         Assert.True(recached.HasValue, "branches:all should be re-cached after fallback");
         using var parsed = JsonDocument.Parse(recached.ToString());
         Assert.Equal(JsonValueKind.Array, parsed.RootElement.ValueKind);
@@ -203,17 +209,94 @@ public class RedisCacheIntegrationTests
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var program = (await createResponse.Content.ReadFromJsonAsync<ProgramResponse>(JsonOptions))!;
 
-        await db.StringSetAsync("programs:all", "{ this is not valid json");
+        await db.StringSetAsync("integration-tests:programs:all", "{ this is not valid json");
 
         var list = await client.GetFromJsonAsync<PagedResponse<ProgramResponse>>(
             "/api/programs?pageSize=100", JsonOptions);
         Assert.NotNull(list);
         Assert.Contains(list!.Items, p => p.Id == program.Id);
 
-        var recached = await db.StringGetAsync("programs:all");
+        var recached = await db.StringGetAsync("integration-tests:programs:all");
         Assert.True(recached.HasValue, "programs:all should be re-cached after fallback");
         using var parsed = JsonDocument.Parse(recached.ToString());
         Assert.Equal(JsonValueKind.Array, parsed.RootElement.ValueKind);
+    }
+    [Fact]
+    public async Task CacheNamespace_TwoDatabasesSharingOneRedis_CannotReadEachOthersEntries()
+    {
+        var postgres = GetPostgresConnectionStringOrNull();
+        var redis = GetRedisConnectionStringOrNull();
+        if (postgres is null || redis is null) return;
+        await MigrateAsync(postgres);
+
+        const string secondDatabase = "student_fee_ledger_cache_b";
+        var secondConnection = await CreateSecondDatabaseAsync(postgres, secondDatabase);
+        try
+        {
+            await MigrateAsync(secondConnection);
+
+            using var factoryA = new CacheFactory(postgres, redis, "test-isolation-a");
+            using var factoryB = new CacheFactory(secondConnection, redis, "test-isolation-b");
+            using var clientA = factoryA.CreateClient();
+            using var clientB = factoryB.CreateClient();
+            await using var multiplexer = await ConnectionMultiplexer.ConnectAsync(redis);
+            var db = multiplexer.GetDatabase();
+
+            // Seed + prime namespace A from database A.
+            var branchA = await CreateBranchAsync(clientA);
+            var listA = await clientA.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+                "/api/branches?pageSize=100", JsonOptions);
+            Assert.Contains(listA!.Items, b => b.Id == branchA.Id);
+            Assert.True((await db.StringGetAsync("test-isolation-a:branches:all")).HasValue);
+
+            // Namespace B (database B) must not see A's cached branch.
+            var listB = await clientB.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+                "/api/branches?pageSize=100", JsonOptions);
+            Assert.DoesNotContain(listB!.Items, b => b.Id == branchA.Id);
+            Assert.True((await db.StringGetAsync("test-isolation-b:branches:all")).HasValue);
+
+            // Seed B and verify both directions stay isolated.
+            var branchB = await CreateBranchAsync(clientB);
+            var listB2 = await clientB.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+                "/api/branches?pageSize=100", JsonOptions);
+            Assert.Contains(listB2!.Items, b => b.Id == branchB.Id);
+            Assert.DoesNotContain(listB2.Items, b => b.Id == branchA.Id);
+
+            var listA2 = await clientA.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+                "/api/branches?pageSize=100", JsonOptions);
+            Assert.Contains(listA2!.Items, b => b.Id == branchA.Id);
+            Assert.DoesNotContain(listA2.Items, b => b.Id == branchB.Id);
+        }
+        finally
+        {
+            await using var multiplexer = await ConnectionMultiplexer.ConnectAsync(redis);
+            var db = multiplexer.GetDatabase();
+            await db.KeyDeleteAsync("test-isolation-a:branches:all");
+            await db.KeyDeleteAsync("test-isolation-b:branches:all");
+            await DropDatabaseAsync(postgres, secondDatabase);
+        }
+    }
+
+    private static async Task<string> CreateSecondDatabaseAsync(string baseConnectionString, string databaseName)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = "postgres" };
+        await using var connection = new NpgsqlConnection(builder.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{databaseName}\" WITH (FORCE)", connection);
+        await command.ExecuteNonQueryAsync();
+        await using var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", connection);
+        await create.ExecuteNonQueryAsync();
+        builder.Database = databaseName;
+        return builder.ConnectionString;
+    }
+
+    private static async Task DropDatabaseAsync(string baseConnectionString, string databaseName)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = "postgres" };
+        await using var connection = new NpgsqlConnection(builder.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{databaseName}\" WITH (FORCE)", connection);
+        await command.ExecuteNonQueryAsync();
     }
     [Fact]
     public async Task RedisUnavailable_GetEndpointsStillServeFromPostgreSQL()

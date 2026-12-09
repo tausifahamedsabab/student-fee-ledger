@@ -80,6 +80,7 @@ On first run (no branches exist) every page shows a “No branches yet” empty 
 | `Redis__ConnectionString` | Redis connection string (preferred key) | Optional | Falls back to `ConnectionStrings__Redis`; if unset, caching is a no-op and PostgreSQL serves reads | Yes (if it contains a password) |
 | `ConnectionStrings__Redis` | Legacy Redis connection string | Alternative to above | — | Yes (if it contains a password) |
 | `Cache__DefaultTtlMinutes` | Cache TTL for branch/program lists | Optional | `5`; invalid or ≤0 values also fall back to 5 | No |
+| Cache__Namespace | Cache key namespace prefix (isolates environments sharing one Redis, e.g. integration tests vs app) | Optional | Derived deterministically from the PostgreSQL connection string (db<hash>:); default: when neither is set | No |
 | `Database__AutoMigrate` | Apply EF migrations at startup | Optional | `false` (prod Compose sets `true`) | No |
 | `Cors__AllowedOrigins` | Comma-separated browser origins (highest precedence) | Optional | See `CORS_ALLOWED_ORIGINS`, then `Cors:AllowedOrigins` in appsettings (localhost Vite origins) | No |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins (deployment interop name) | Optional | See above | No |

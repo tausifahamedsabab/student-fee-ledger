@@ -65,7 +65,10 @@ public static class DependencyInjection
 
         // Cache: Redis-backed when Redis is configured, otherwise a no-op
         // (services always fall back to PostgreSQL). TTL is configurable via
-        // Cache:DefaultTtlMinutes (default 5 minutes).
+        // Cache:DefaultTtlMinutes (default 5 minutes). Keys are namespaced
+        // via Cache:Namespace or, by default, a deterministic prefix derived
+        // from the PostgreSQL connection string, so environments sharing one
+        // Redis cannot serve each other's cached rows.
         var cacheTtlMinutes = int.TryParse(configuration["Cache:DefaultTtlMinutes"], out var parsedTtlMinutes)
             ? parsedTtlMinutes
             : 5;
@@ -73,7 +76,7 @@ public static class DependencyInjection
         if (!string.IsNullOrWhiteSpace(redisConnectionString))
         {
             services.AddSingleton<ICacheService>(sp =>
-                new RedisCacheService(sp.GetRequiredService<IConnectionMultiplexer>(), cacheTtl));
+                new RedisCacheService(sp.GetRequiredService<IConnectionMultiplexer>(), cacheTtl, RedisCacheService.ResolveNamespacePrefix(configuration["Cache:Namespace"], connectionString)));
         }
         else
         {
