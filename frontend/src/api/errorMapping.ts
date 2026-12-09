@@ -45,6 +45,13 @@ export class ApiProblemError extends Error {
   }
 }
 
+/** Typed API error thrown by the client for every non-2xx/network failure. */
+export type ApiError = ApiProblemError;
+
+export function isApiError(error: unknown): error is ApiProblemError {
+  return error instanceof ApiProblemError;
+}
+
 const FALLBACK_TITLES: Record<number, string> = {
   0: 'Network error',
   400: 'Validation failed',
@@ -64,7 +71,7 @@ export function titleForStatus(status: number): string {
 export function getUserMessage(error: unknown): string {
   if (error instanceof ApiProblemError) {
     if (error.status === 0) {
-      return 'Could not reach the server. Check that the API is running, then try again.';
+      return 'Cannot connect to the server. Please try again.';
     }
     if (error.isValidationError) {
       const first = Object.values(error.fieldErrors)[0]?.[0];
@@ -103,14 +110,11 @@ export function toApiProblemError(body: unknown, status: number): ApiProblemErro
 
 /** Wrap a fetch/network failure (offline, DNS, CORS, abort handled by caller). */
 export function toNetworkError(cause?: unknown): ApiProblemError {
-  const message =
-    cause instanceof Error && cause.name !== 'AbortError'
-      ? cause.message
-      : 'Could not reach the server.';
+  void cause; // kept for call-site compatibility; message is standardised
   return new ApiProblemError({
     status: 0,
     title: titleForStatus(0),
-    detail: message,
+    detail: 'Cannot connect to the server. Please try again.',
     problem: null,
   });
 }

@@ -16,7 +16,17 @@ import { toApiProblemError, toNetworkError } from './errorMapping';
 const envBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 const fallbackBaseUrl = import.meta.env.DEV ? 'http://localhost:8080/api' : '/api';
 
-export const apiBaseUrl: string = (envBaseUrl || fallbackBaseUrl).replace(/\/+$/, '');
+/**
+ * Normalise the configured base URL: `.env.example` sets the bare API origin
+ * (`http://localhost:8080`) while deployed environments may include the
+ * `/api` prefix already — accept both by appending `/api` when missing.
+ */
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.replace(/\/+$/, '');
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
+export const apiBaseUrl: string = normalizeBaseUrl(envBaseUrl || fallbackBaseUrl);
 
 export interface ApiRequestOptions {
   signal?: AbortSignal;
@@ -74,6 +84,23 @@ export const apiClient = {
       body: JSON.stringify(payload),
       ...options,
     });
+  },
+  patch<T>(path: string, payload: unknown, options?: ApiRequestOptions): Promise<T> {
+    return apiRequest<T>(path, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      ...options,
+    });
+  },
+  put<T>(path: string, payload: unknown, options?: ApiRequestOptions): Promise<T> {
+    return apiRequest<T>(path, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      ...options,
+    });
+  },
+  delete<T>(path: string, options?: ApiRequestOptions): Promise<T> {
+    return apiRequest<T>(path, { method: 'DELETE', ...options });
   },
 };
 

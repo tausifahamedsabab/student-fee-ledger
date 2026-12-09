@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ApiProblemError, getUserMessage, mapServerFieldErrors, toApiProblemError } from './errorMapping';
+import {
+  ApiProblemError,
+  getUserMessage,
+  mapServerFieldErrors,
+  toApiProblemError,
+  toNetworkError,
+} from './errorMapping';
 
 describe('RFC 7807 error mapping', () => {
   it('maps ProblemDetails validation errors to field errors', () => {
@@ -33,6 +39,12 @@ describe('RFC 7807 error mapping', () => {
     const error = toApiProblemError(null, 404);
     expect(error.title).toBe('Not found');
     expect(getUserMessage(error)).toContain('Not found');
+  });
+
+  it('maps network failures to the friendly connection message', () => {
+    const error = toNetworkError(new TypeError('Failed to fetch'));
+    expect(error.status).toBe(0);
+    expect(getUserMessage(error)).toBe('Cannot connect to the server. Please try again.');
   });
 
   it('keeps 422 business-rule details', () => {

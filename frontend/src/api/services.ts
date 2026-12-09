@@ -24,8 +24,8 @@ import type {
   Payment,
   PaymentReversal,
   Program,
-  Student,
   StudentDetails,
+  StudentListItem,
 } from './types';
 
 export interface PageParams {
@@ -91,14 +91,19 @@ export async function createCourse(request: CreateCourseRequest): Promise<Course
   return apiClient.post<Course>('/courses', request);
 }
 
+/** Updates only the course's current fee; admission snapshots are untouched. */
+export async function updateCourseFee(courseId: string, fee: number): Promise<Course> {
+  return apiClient.patch<Course>(`/courses/${courseId}`, { fee });
+}
+
 // ---------------------------------------------------------------------------
 // Students & admissions
 // ---------------------------------------------------------------------------
 
 export async function searchStudents(
   params: PageParams & { branchId?: string; programId?: string; search?: string } = {},
-): Promise<PagedResponse<Student>> {
-  return apiClient.get<PagedResponse<Student>>(
+): Promise<PagedResponse<StudentListItem>> {
+  return apiClient.get<PagedResponse<StudentListItem>>(
     withQuery('/students', {
       branchId: params.branchId,
       programId: params.programId,
@@ -114,7 +119,8 @@ export async function getStudentDetails(id: string): Promise<StudentDetails> {
 }
 
 export async function admitStudent(request: CreateAdmissionRequest): Promise<AdmissionResponse> {
-  return apiClient.post<AdmissionResponse>('/admissions', request);
+  // Canonical B4 route (POST /api/admissions is a backward-compatible alias).
+  return apiClient.post<AdmissionResponse>('/students', request);
 }
 
 // ---------------------------------------------------------------------------
@@ -122,7 +128,11 @@ export async function admitStudent(request: CreateAdmissionRequest): Promise<Adm
 // ---------------------------------------------------------------------------
 
 export async function createPayment(request: CreatePaymentRequest): Promise<Payment> {
-  return apiClient.post<Payment>('/payments', request);
+  // The idempotency key travels in both the body (backend contract) and the
+  // Idempotency-Key header; callers keep the same key across retries.
+  return apiClient.post<Payment>('/payments', request, {
+    headers: { 'Idempotency-Key': request.idempotencyKey },
+  });
 }
 
 export async function listPaymentsByStudent(studentId: string): Promise<Payment[]> {
@@ -133,16 +143,20 @@ export async function reversePayment(
   paymentId: string,
   request: CreateReversalRequest,
 ): Promise<PaymentReversal> {
-  return apiClient.post<PaymentReversal>(`/payments/${paymentId}/reversals`, request);
+  // Canonical singular route (B7); the UUID Idempotency-Key header takes
+  // precedence over the body field, which is sent as a compatible fallback.
+  return apiClient.post<PaymentReversal>(`/payments/${paymentId}/reversal`, request, {
+    headers: { 'Idempotency-Key': request.idempotencyKey },
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Daily collection
 // ---------------------------------------------------------------------------
 
-/** `dateInput` is a Dhaka business date (YYYY-MM-DD). */
+/** `dateInput` is a Dhaka business date (YYYY-MM-DD). Canonical B8 route. */
 export async function getDailyCollection(branchId: string, dateInput: string): Promise<DailyCollection> {
   return apiClient.get<DailyCollection>(
-    withQuery('/reports/daily-collection', { branchId, date: dateInput }),
+    withQuery(`/branches/${branchId}/collections`, { date: dateInput }),
   );
 }

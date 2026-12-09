@@ -33,7 +33,7 @@ export interface ProblemDetails {
 export interface Branch {
   id: string;
   name: string;
-  /** Exactly 3 characters (backend CHAR(3)). */
+  /** Exactly 3 numeric digits (backend CHAR(3)); prefix of every receipt number. */
   code: string;
 }
 
@@ -42,10 +42,17 @@ export interface CreateBranchRequest {
   code: string;
 }
 
+export interface ProgramCourse {
+  id: string;
+  name: string;
+  feeAmount: Taka;
+}
+
 export interface Program {
   id: string;
   name: string;
-  createdAtUtc: string;
+  /** Courses embedded by the backend program responses. */
+  courses: ProgramCourse[];
 }
 
 export interface CreateProgramCourseRequest {
@@ -105,6 +112,19 @@ export interface StudentCourse {
   payableAmount: Taka;
 }
 
+/** One payment-history row from student details (reversals included). */
+export interface PaymentHistoryItem {
+  id: string;
+  receiptNo: string;
+  amount: Taka;
+  receivedAtUtc: string;
+  branchId: string;
+  branchName: string;
+  isReversed: boolean;
+  reversalReason: string | null;
+  reversedAtUtc: string | null;
+}
+
 export interface StudentDetails {
   student: Student;
   courses: StudentCourse[];
@@ -112,6 +132,21 @@ export interface StudentDetails {
   netPaidAmount: Taka;
   /** totalPayable − netPaidAmount (server; negative = credit). */
   dueAmount: Taka;
+  /** Aliases of netPaidAmount/dueAmount sent by the backend. */
+  totalPaid: Taka;
+  due: Taka;
+  /** Server payment history (newest relevant ordering from the API). */
+  payments: PaymentHistoryItem[];
+}
+
+/** Student list row: student fields plus names and SQL-computed money state. */
+export interface StudentListItem extends Student {
+  programName: string;
+  branchName: string;
+  /** SUM of non-reversed payments (server). */
+  totalPaid: Taka;
+  /** totalPayable − totalPaid (server; negative = credit). */
+  due: Taka;
 }
 
 export interface CreateAdmissionRequest {
@@ -125,7 +160,11 @@ export interface CreateAdmissionRequest {
 
 export interface AdmissionResponse {
   student: Student;
+  program: Program;
+  branch: Branch;
   courses: StudentCourse[];
+  /** Server total payable at admission (= student.totalPayable). */
+  initialDueAmount: Taka;
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +177,24 @@ export interface PaymentReversal {
   reason: string;
   reversedAtUtc: string;
   idempotencyKey: string;
+  /** Present on reversal-collection responses: updated money state. */
+  studentId?: string;
+  totalPaid?: Taka;
+  due?: Taka;
+}
+
+/** Student snapshot included in payment-collection responses. */
+export interface PaymentStudentSnapshot {
+  id: string;
+  name: string;
+  mobile: string;
+}
+
+/** Branch snapshot included in payment-collection responses. */
+export interface PaymentBranchSnapshot {
+  id: string;
+  name: string;
+  code: string;
 }
 
 export interface Payment {
@@ -152,6 +209,11 @@ export interface Payment {
   idempotencyKey: string;
   isReversed: boolean;
   reversal: PaymentReversal | null;
+  /** Present only on POST /api/payments responses (updated money state). */
+  student?: PaymentStudentSnapshot | null;
+  branch?: PaymentBranchSnapshot | null;
+  totalPaid?: Taka | null;
+  due?: Taka | null;
 }
 
 export interface CreatePaymentRequest {
@@ -172,18 +234,42 @@ export interface CreateReversalRequest {
 // Daily collection & paging
 // ---------------------------------------------------------------------------
 
+/** One reversal made on the requested Dhaka day (attributed by reversed_at). */
+export interface DailyReversal {
+  reversalId: string;
+  paymentId: string;
+  receiptNo: string;
+  reason: string;
+  reversedAtUtc: string;
+  amount: Taka;
+  studentId: string;
+  studentName: string;
+}
+
 export interface DailyCollection {
   branchId: string;
   /** Dhaka business date, YYYY-MM-DD. */
   date: string;
   fromUtcInclusive: string;
   toUtcExclusive: string;
-  /** Posted (non-reversed) payments only. */
+  /** Gross sum of payments received on the Dhaka date (server). */
   totalCollectedAmount: Taka;
+  /** Received-and-not-reversed count (backward-compatible field). */
   postedCount: number;
+  /** Reversals made on this date (by reversed_at). */
   reversedCount: number;
+  /** Mirrors totalReversedAmount (backward-compatible field). */
   reversedAmount: Taka;
+  /** Payments received on this date. */
   payments: Payment[];
+  /** Sum of reversals made on this date in this branch (server). */
+  totalReversedAmount: Taka;
+  /** totalCollectedAmount − totalReversedAmount (server; may be negative). */
+  netAmount: Taka;
+  /** Payments received on this date. */
+  receiptCount: number;
+  /** Reversals made on this date in this branch. */
+  reversals: DailyReversal[];
 }
 
 /** Backend paging envelope (`PagedResponse<T>`). */
