@@ -48,6 +48,9 @@ public class StudentListServiceTests
         public Task<Payment?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
             => Task.FromResult<Payment?>(null);
 
+        public Task<PaymentReversal?> GetByPaymentIdAsync(Guid paymentId, CancellationToken cancellationToken = default)
+            => Task.FromResult<PaymentReversal?>(null);
+
         public Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
             => Task.FromResult<PaymentReversal?>(null);
 

@@ -39,6 +39,9 @@ public class DailyCollectionServiceTests
         public Task<Payment?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.FirstOrDefault(p => p.IdempotencyKey == idempotencyKey));
 
+        public Task<PaymentReversal?> GetByPaymentIdAsync(Guid paymentId, CancellationToken cancellationToken = default)
+            => Task.FromResult<PaymentReversal?>(null);
+
         public Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
             => Task.FromResult<PaymentReversal?>(null);
 

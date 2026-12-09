@@ -28,6 +28,11 @@ public sealed class PaymentRepository : IPaymentRepository
         => await _context.PaymentReversals
             .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, cancellationToken);
 
+    public async Task<PaymentReversal?> GetByPaymentIdAsync(Guid paymentId, CancellationToken cancellationToken = default)
+        => await _context.PaymentReversals
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.PaymentId == paymentId, cancellationToken);
+
     public async Task AddAsync(Payment payment, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(payment);

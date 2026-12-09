@@ -29,8 +29,18 @@ public sealed record ReversePaymentRequest(
     string Reason,
     string IdempotencyKey);
 
-/// <summary><see cref="IsNew"/> is false when the idempotency key replayed an earlier reversal.</summary>
-public sealed record ReversePaymentResult(PaymentReversal Reversal, bool IsNew);
+/// <summary>
+/// Outcome of a reversal: the reversal record, whether it was newly
+/// created (<see cref="IsNew"/> is false on idempotent replay), and the
+/// student's updated money state after the reversal (totalPaid excludes
+/// reversed payments; due = total payable − totalPaid).
+/// </summary>
+public sealed record ReversePaymentResult(
+    PaymentReversal Reversal,
+    bool IsNew,
+    Guid StudentId,
+    long TotalPaid,
+    long DueAmount);
 
 public interface IPaymentService
 {

@@ -201,6 +201,17 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+24. **B7 payment reversal completion:** the canonical route is now the
+    singular `POST /api/payments/{id}/reversal` (plural kept as alias,
+    same handler). The idempotency key is taken from the
+    `Idempotency-Key` header when present (must parse as a UUID, else
+    400) and falls back to the body field for existing clients. The
+    reversal transaction loads the payment, locks the student row
+    (`SELECT … FOR UPDATE`), then re-reads reversal state by key and by
+    payment before inserting — closing the read-after-commit race that
+    failed CI run 48388711397 — with unique-index arbitration as the
+    backstop. Reversal responses include student id and the updated
+    `totalPaid`/`due`; original receipt numbers never change.
 22. **B6 payment collection response:** the core collection flow
     (student lock → due validation → counter allocation → insert, one
     transaction; idempotent replay incl. concurrent duplicates) already

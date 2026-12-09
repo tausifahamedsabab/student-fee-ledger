@@ -64,19 +64,42 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
     /// <summary>
     /// Fully reverses a payment (idempotent by key; replay returns the
     /// original reversal with 200). The original row is never modified.
+    /// Canonical route is the singular form; the plural route is kept as a
+    /// backward-compatible alias. The idempotency key comes from the
+    /// `Idempotency-Key` header (preferred, must be a UUID) or, for older
+    /// clients, the body's `idempotencyKey` field.
     /// </summary>
+    [HttpPost("{id:guid}/reversal")]
     [HttpPost("{id:guid}/reversals")]
     public async Task<ActionResult<PaymentReversalResponse>> CreateReversal(
         Guid id,
         [FromBody] CreateReversalRequest request,
         CancellationToken cancellationToken)
     {
+        var headerKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
+        var idempotencyKey = !string.IsNullOrWhiteSpace(headerKey)
+            ? headerKey.Trim()
+            : request.IdempotencyKey?.Trim() ?? string.Empty;
+
+        if (!Guid.TryParse(idempotencyKey, out _))
+        {
+            return BadRequest(new ValidationProblemDetails(
+                new Dictionary<string, string[]>
+                {
+                    ["idempotencyKey"] = ["Idempotency-Key header (or idempotencyKey body field) must be a valid UUID."],
+                })
+            {
+                Title = "Validation failed",
+                Status = StatusCodes.Status400BadRequest,
+            });
+        }
+
         var result = await payments.ReversePaymentAsync(
-            new ReversePaymentRequest(id, request.Reason, request.IdempotencyKey),
+            new ReversePaymentRequest(id, request.Reason, idempotencyKey),
             cancellationToken);
 
         return result.IsNew
-            ? CreatedAtAction(nameof(GetById), new { id }, PaymentReversalResponse.From(result.Reversal))
-            : Ok(PaymentReversalResponse.From(result.Reversal));
+            ? CreatedAtAction(nameof(GetById), new { id }, PaymentReversalResponse.From(result))
+            : Ok(PaymentReversalResponse.From(result));
     }
 }

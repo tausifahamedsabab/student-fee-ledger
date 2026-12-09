@@ -12,16 +12,29 @@ public sealed record CreatePaymentRequest(
     [Required, MaxLength(100)] string IdempotencyKey,
     DateTimeOffset? ReceivedAtUtc = null);
 
+/// <summary>
+/// Reversal body. The idempotency key is normally sent as the
+/// `Idempotency-Key` HTTP header (a UUID); the body field remains as a
+/// backward-compatible fallback and is ignored when the header is present.
+/// </summary>
 public sealed record CreateReversalRequest(
     [Required, MaxLength(1000)] string Reason,
-    [Required, MaxLength(100)] string IdempotencyKey);
+    [MaxLength(100)] string? IdempotencyKey = null);
 
+/// <summary>
+/// Reversal record plus the student's updated money state on collection
+/// responses (`StudentId`/`TotalPaid`/`Due`; plain nested reads leave the
+/// money fields null).
+/// </summary>
 public sealed record PaymentReversalResponse(
     Guid Id,
     Guid PaymentId,
     string Reason,
     DateTimeOffset ReversedAtUtc,
-    string IdempotencyKey)
+    string IdempotencyKey,
+    Guid StudentId = default,
+    long? TotalPaid = null,
+    long? Due = null)
 {
     public static PaymentReversalResponse From(PaymentReversal reversal)
         => new(
@@ -29,7 +42,19 @@ public sealed record PaymentReversalResponse(
             reversal.PaymentId,
             reversal.Reason,
             reversal.ReversedAtUtc,
-            reversal.IdempotencyKey);
+            reversal.IdempotencyKey,
+            reversal.Payment?.StudentId ?? Guid.Empty);
+
+    public static PaymentReversalResponse From(ReversePaymentResult result)
+        => new(
+            result.Reversal.Id,
+            result.Reversal.PaymentId,
+            result.Reversal.Reason,
+            result.Reversal.ReversedAtUtc,
+            result.Reversal.IdempotencyKey,
+            result.StudentId,
+            result.TotalPaid,
+            result.DueAmount);
 }
 
 /// <summary>Student snapshot included in collection responses.</summary>

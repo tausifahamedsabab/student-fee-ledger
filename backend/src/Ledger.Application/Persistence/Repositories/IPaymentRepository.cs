@@ -14,6 +14,10 @@ public interface IPaymentRepository
     /// <returns>The reversal with this idempotency key, or null.</returns>
     Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default);
 
+    /// <returns>The (single) reversal of a payment, or null. Read fresh from
+    /// the database (untracked) so post-lock re-reads see committed winners.</returns>
+    Task<PaymentReversal?> GetByPaymentIdAsync(Guid paymentId, CancellationToken cancellationToken = default);
+
     Task AddAsync(Payment payment, CancellationToken cancellationToken = default);
 
     Task AddReversalAsync(PaymentReversal reversal, CancellationToken cancellationToken = default);

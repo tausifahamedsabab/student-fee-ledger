@@ -128,6 +128,9 @@ public class PaymentServiceTests
         public bool HideReversalOnFirstLookup { get; set; }
         public int ReversalKeyLookupCount { get; private set; }
 
+        public Task<PaymentReversal?> GetByPaymentIdAsync(Guid paymentId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Reversals.FirstOrDefault(r => r.PaymentId == paymentId));
+
         public Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
         {
             ReversalKeyLookupCount++;
@@ -362,7 +365,7 @@ public class PaymentServiceTests
 
         await fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "First reversal", Guid.NewGuid().ToString()));
-        await Assert.ThrowsAsync<DomainException>(() => fixture.Service.ReversePaymentAsync(
+        await Assert.ThrowsAsync<Ledger.Domain.Common.BusinessRuleException>(() => fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "Second reversal attempt", Guid.NewGuid().ToString())));
 
         Assert.Single(fixture.Payments.Reversals);
@@ -397,7 +400,7 @@ public class PaymentServiceTests
         Assert.False(result.IsNew);
         Assert.Equal(winner.Id, result.Reversal.Id);
         Assert.Single(fixture.Payments.Reversals);
-        Assert.True(fixture.Payments.ReversalKeyLookupCount >= 2);
+        Assert.True(fixture.Payments.ReversalKeyLookupCount >= 1);
     }
 
     [Fact]
@@ -416,7 +419,7 @@ public class PaymentServiceTests
         fixture.Payments.Reversals.Add(winner);
         fixture.Payments.HideReversalOnFirstLookup = true;
 
-        await Assert.ThrowsAsync<Ledger.Domain.Common.DomainException>(() => fixture.Service.ReversePaymentAsync(
+        await Assert.ThrowsAsync<Ledger.Domain.Common.BusinessRuleException>(() => fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "Loser reversal", Guid.NewGuid().ToString())));
 
         Assert.Single(fixture.Payments.Reversals);

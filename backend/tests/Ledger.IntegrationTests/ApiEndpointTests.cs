@@ -611,6 +611,106 @@ public class ApiEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    private static async Task<HttpResponseMessage> PostReversalRawAsync(
+        HttpClient client, string path, string? headerKey, object body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(body, options: JsonOptions),
+        };
+        if (headerKey is not null)
+        {
+            request.Headers.Add("Idempotency-Key", headerKey);
+        }
+
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Reversal_SingularRouteWithHeader_SucceedsPluralAliasStillWorks()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L, "ReversalCourse");
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id], discountPercent: 10m);
+        var studentId = admission.Student.Id; // payable 9000
+
+        var payment = await PayAsync(client, branch.Id, studentId, 4000L);
+        Assert.Equal(5000L, payment.Due);
+
+        // Canonical singular route, key in the Idempotency-Key header only.
+        var headerKey = Guid.NewGuid().ToString();
+        var singular = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", headerKey, new { reason = "Wrong amount" });
+        Assert.Equal(HttpStatusCode.Created, singular.StatusCode);
+        var reversal = (await singular.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
+        Assert.Equal(headerKey, reversal.IdempotencyKey);
+        Assert.Equal("Wrong amount", reversal.Reason);
+        Assert.Equal(studentId, reversal.StudentId);
+        Assert.Equal(0L, reversal.TotalPaid);
+        Assert.Equal(9000L, reversal.Due);
+
+        // Replay with the same header key returns the original reversal (200).
+        var replay = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", headerKey, new { reason = "Wrong amount" });
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        var replayBody = (await replay.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
+        Assert.Equal(reversal.Id, replayBody.Id);
+
+        // A different key on the already-reversed payment is a 422 business rule.
+        var second = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", Guid.NewGuid().ToString(), new { reason = "Again" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, second.StatusCode);
+
+        // Original receipt number is preserved.
+        var fetched = await client.GetFromJsonAsync<PaymentResponse>($"/api/payments/{payment.Id}", JsonOptions);
+        Assert.Equal(payment.ReceiptNo, fetched!.ReceiptNo);
+        Assert.True(fetched.IsReversed);
+
+        // Backward-compatible plural route with the body-field key still works.
+        var secondPayment = await PayAsync(client, branch.Id, studentId, 1000L);
+        var plural = await PostReversalAsync(client, secondPayment.Id);
+        Assert.Equal(HttpStatusCode.Created, plural.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reversal_IdempotencyHeaderValidation()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 5000L);
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+        var payment = await PayAsync(client, branch.Id, admission.Student.Id, 1000L);
+
+        // Missing header and missing body key -> 400 with idempotencyKey error.
+        var missing = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", null, new { reason = "No key" });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Contains("idempotencyKey", await missing.Content.ReadAsStringAsync());
+
+        // Malformed header UUID -> 400 (header takes precedence over a valid body key).
+        var malformed = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", "not-a-uuid",
+            new { reason = "Bad key", idempotencyKey = Guid.NewGuid().ToString() });
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+
+        // Unknown payment -> 404.
+        var unknown = await PostReversalRawAsync(
+            client, $"/api/payments/{Guid.NewGuid()}/reversal", Guid.NewGuid().ToString(), new { reason = "Ghost" });
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // Missing reason -> 400.
+        var noReason = await PostReversalRawAsync(
+            client, $"/api/payments/{payment.Id}/reversal", Guid.NewGuid().ToString(), new { reason = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+    }
+
     [Fact]
     public async Task PaymentAndReversal_FullFlow_SecondReversalIs422_AndReplayIs200()
     {
