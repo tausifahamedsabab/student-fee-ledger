@@ -55,7 +55,7 @@ export function Header({ onMenuClick }: HeaderProps) {
           value={selectedBranchId ?? ''}
           disabled={isLoadingBranches || branches.length === 0}
           onChange={(event) => selectBranch(event.target.value)}
-          className="min-h-[40px] w-44 cursor-pointer appearance-none rounded-lg border border-primary/40 bg-surface-container-low py-1.5 pl-4 pr-10 font-title text-title-sm text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 sm:w-56"
+          className="min-h-[40px] w-36 cursor-pointer appearance-none rounded-lg border border-primary/40 bg-surface-container-low py-1.5 pl-4 pr-10 font-title text-title-sm text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 sm:w-56"
         >
           {isLoadingBranches && branches.length === 0 ? (
             <option value="">Loading branches…</option>

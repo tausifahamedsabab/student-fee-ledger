@@ -273,3 +273,19 @@ List responses use the envelope
     by the B3 validation), and the Setup program form collects a required
     first course (name + positive fee) to match the B3 `POST /programs`
     contract — program creation from the UI again works end‑to‑end.
+29. **Frontend design alignment ("Dhaka Ledger"):** the React app was
+    rebuilt to the supplied `design-reference/` system (5 slides + guideline)
+    while keeping every B1–B10 backend contract: teal `#005C55` on
+    `#F8F9FF`, Poppins/Commissioner/Source Code Pro + Material Symbols via
+    the reference's Google Fonts links (no local font files were supplied),
+    64px topbar + 240px sidebar shell, and reference layouts for Setup
+    (tabs, expandable program cards, edit-fee modal, course-fee PATCH),
+    New Admission (fee-summary preview, server-authoritative success
+    panel), Students (list projection payable/paid/due, debounced search),
+    Student Details (collect card + reverse modal; `Idempotency-Key` UUID
+    generated on open, resent on retry, regenerated only after success),
+    and Daily Collection (canonical branch route, gross/reversed/net,
+    separate received/reversed tables). Where a slide assumed data the API
+    does not send (daily payments' student name/mobile/program), the
+    backend contract wins — no fabricated columns. `design-reference/`
+    itself is not committed.

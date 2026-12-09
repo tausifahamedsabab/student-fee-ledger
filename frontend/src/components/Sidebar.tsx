@@ -60,7 +60,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
       <div className="mx-4 mb-4 flex flex-col gap-1 border-t border-outline-variant/60 px-1 pt-4">
         <span className="font-label text-label-sm text-on-surface-variant">System Time (BST)</span>
-        <span className="font-mono text-mono-sm tabular-nums text-on-surface">{clock}</span>
+        <span className="whitespace-nowrap font-mono text-[12px] leading-tight tabular-nums text-on-surface">{clock}</span>
       </div>
     </div>
   );
