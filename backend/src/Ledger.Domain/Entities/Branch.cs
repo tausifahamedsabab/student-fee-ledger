@@ -29,6 +29,10 @@ public class Branch : Entity
     {
         Name = Guard.RequireRequiredString(name, nameof(name), 200);
         Code = Guard.RequireFixedLengthString(code, nameof(code), 3).ToUpperInvariant();
+        if (!Code.All(ch => ch is >= '0' and <= '9'))
+        {
+            throw new ArgumentException("Branch code must contain exactly 3 numeric digits.", nameof(code));
+        }
     }
 
     public static Branch Create(string name, string code)

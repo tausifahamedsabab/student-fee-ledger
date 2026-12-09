@@ -71,7 +71,7 @@ public class ApiEndpointTests
     }
 
     private static string RandomBranchCode()
-        => Guid.NewGuid().ToString("N")[..3].ToUpperInvariant();
+        => (Math.Abs(Guid.NewGuid().GetHashCode()) % 1000).ToString("D3");
 
     private static async Task<BranchResponse> CreateBranchAsync(HttpClient client)
     {
@@ -98,7 +98,9 @@ public class ApiEndpointTests
     {
         var response = await client.PostAsJsonAsync(
             "/api/programs",
-            new CreateProgramRequest("Program " + Guid.NewGuid().ToString("N")[..8]),
+            new CreateProgramRequest(
+                "Program " + Guid.NewGuid().ToString("N")[..8],
+                [new CreateProgramCourseRequest("Seed Course", 1L)]),
             JsonOptions);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<ProgramResponse>(JsonOptions))!;
@@ -208,6 +210,99 @@ public class ApiEndpointTests
         Assert.Contains("application/problem+json", response.Content.Headers.ContentType?.ToString() ?? "");
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("Resource not found", body);
+    }
+
+    [Fact]
+    public async Task Branch_CodeMustBeExactlyThreeNumericDigits()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        foreach (var badCode in new[] { "AB1", "12", "1234", "1 3", "ABC" })
+        {
+            var response = await client.PostAsJsonAsync(
+                "/api/branches",
+                new CreateBranchRequest("Bad Code Branch", badCode),
+                JsonOptions);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Contains("\"code\"", body.ToLowerInvariant());
+        }
+    }
+
+    [Fact]
+    public async Task Program_CreateWithCourses_AndGetIncludesCoursesWithFees()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var programName = "B3 Program " + Guid.NewGuid().ToString("N")[..8];
+        var createdResponse = await client.PostAsJsonAsync(
+            "/api/programs",
+            new CreateProgramRequest(programName, [
+                new CreateProgramCourseRequest("Mathematics", 2500L),
+                new CreateProgramCourseRequest("Science", 1500L),
+            ]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+        var created = (await createdResponse.Content.ReadFromJsonAsync<ProgramResponse>(JsonOptions))!;
+        Assert.Equal(2, created.Courses.Count);
+        Assert.Contains(created.Courses, c => c.Name == "Mathematics" && c.FeeAmount == 2500L);
+        Assert.Contains(created.Courses, c => c.Name == "Science" && c.FeeAmount == 1500L);
+
+        // Empty course list and non-positive fees are rejected.
+        var emptyCourses = await client.PostAsJsonAsync(
+            "/api/programs",
+            new CreateProgramRequest("Empty Program", []),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyCourses.StatusCode);
+
+        var zeroFee = await client.PostAsJsonAsync(
+            "/api/programs",
+            new CreateProgramRequest("Zero Fee Program", [new CreateProgramCourseRequest("Free", 0L)]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, zeroFee.StatusCode);
+
+        var list = await client.GetFromJsonAsync<PagedResponse<ProgramResponse>>(
+            "/api/programs?pageSize=100", JsonOptions);
+        var found = Assert.Single(list!.Items, p => p.Id == created.Id);
+        Assert.Equal(2, found.Courses.Count);
+        Assert.Contains(found.Courses, c => c.FeeAmount == 2500L);
+    }
+
+    [Fact]
+    public async Task Course_PatchFee_UpdatesCurrentFee_ButStudentSnapshotUnchanged()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 1000L, "History");
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+
+        var patch = await client.PatchAsJsonAsync(
+            $"/api/courses/{course.Id}",
+            new UpdateCourseFeeRequest(2000L),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+        var updated = (await patch.Content.ReadFromJsonAsync<CourseResponse>(JsonOptions))!;
+        Assert.Equal(2000L, updated.FeeAmount);
+
+        // The admission snapshot still shows the original fee.
+        var details = await client.GetFromJsonAsync<StudentDetailsResponse>(
+            $"/api/students/{admission.Student.Id}", JsonOptions);
+        var snapshot = Assert.Single(details!.Courses);
+        Assert.Equal(1000L, snapshot.FeeAmount);
+
+        // Zero/negative patch fees are rejected; missing course is 404.
+        var badPatch = await client.PatchAsJsonAsync(
+            $"/api/courses/{course.Id}", new UpdateCourseFeeRequest(0L), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badPatch.StatusCode);
+
+        var missing = await client.PatchAsJsonAsync(
+            $"/api/courses/{Guid.NewGuid()}", new UpdateCourseFeeRequest(500L), JsonOptions);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [Fact]

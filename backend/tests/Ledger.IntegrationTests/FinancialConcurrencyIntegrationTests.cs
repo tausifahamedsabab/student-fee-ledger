@@ -46,7 +46,7 @@ public class FinancialConcurrencyIntegrationTests
         => new(new StudentRepository(context), new PaymentRepository(context));
 
     private static string RandomBranchCode()
-        => Guid.NewGuid().ToString("N")[..3].ToUpperInvariant();
+        => (Math.Abs(Guid.NewGuid().GetHashCode()) % 1000).ToString("D3");
 
     private static bool IsUniqueViolation(DbUpdateException ex)
         => ex.InnerException is PostgresException { SqlState: "23505" };

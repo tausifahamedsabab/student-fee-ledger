@@ -167,7 +167,7 @@ public class PaymentServiceTests
 
         public Fixture()
         {
-            Branch = Branch.Create("Dhaka Main", "DHK");
+            Branch = Branch.Create("Dhaka Main", "123");
             Branches.Branches[Branch.Id] = Branch;
             Allocator = new FakeReceiptNumberAllocator(UnitOfWork);
             Service = new PaymentService(Students, Branches, Payments, Allocator, UnitOfWork, new FakeClock());
@@ -194,7 +194,7 @@ public class PaymentServiceTests
             student.Id, fixture.Branch.Id, 4000L, Guid.NewGuid().ToString()));
 
         Assert.True(result.IsNew);
-        Assert.Equal("DHK0000041", result.Payment.ReceiptNo);
+        Assert.Equal("1230000041", result.Payment.ReceiptNo);
         Assert.Equal(4000L, result.Payment.Amount);
         Assert.Equal(student.Id, result.Payment.StudentId);
         Assert.Equal(Now, result.Payment.ReceivedAtUtc);
@@ -223,8 +223,8 @@ public class PaymentServiceTests
         var fixture = new Fixture();
         var student = fixture.AddStudent(); // payable 9000
 
-        var first = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000001", 8000L, Now, Guid.NewGuid().ToString());
-        var reversed = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000002", 2000L, Now, Guid.NewGuid().ToString());
+        var first = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000001", 8000L, Now, Guid.NewGuid().ToString());
+        var reversed = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000002", 2000L, Now, Guid.NewGuid().ToString());
         PaymentReversal.CreateForPayment(reversed, "Mistake", Guid.NewGuid().ToString(), Now);
         fixture.Payments.Payments[first.Id] = first;
         fixture.Payments.Payments[reversed.Id] = reversed;
@@ -313,7 +313,7 @@ public class PaymentServiceTests
         var fixture = new Fixture();
         var student = fixture.AddStudent();
         var payment = new Payment(
-            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000007", 6000L, Now, Guid.NewGuid().ToString());
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000007", 6000L, Now, Guid.NewGuid().ToString());
         fixture.Payments.Payments[payment.Id] = payment;
 
         var result = await fixture.Service.ReversePaymentAsync(
@@ -332,7 +332,7 @@ public class PaymentServiceTests
         var fixture = new Fixture();
         var student = fixture.AddStudent();
         var payment = new Payment(
-            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000008", 6000L, Now, Guid.NewGuid().ToString());
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000008", 6000L, Now, Guid.NewGuid().ToString());
         fixture.Payments.Payments[payment.Id] = payment;
 
         await fixture.Service.ReversePaymentAsync(
@@ -349,7 +349,7 @@ public class PaymentServiceTests
         var fixture = new Fixture();
         var student = fixture.AddStudent();
         var payment = new Payment(
-            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000009", 6000L, Now, Guid.NewGuid().ToString());
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000009", 6000L, Now, Guid.NewGuid().ToString());
         fixture.Payments.Payments[payment.Id] = payment;
         var key = Guid.NewGuid().ToString();
 

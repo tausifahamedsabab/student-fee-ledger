@@ -14,7 +14,7 @@ public class PaymentTests
             Guid.NewGuid(),
             Guid.NewGuid(),
             Guid.NewGuid(),
-            receiptNo ?? "DHK0000001",
+            receiptNo ?? "1230000001",
             amount,
             Now,
             idempotencyKey ?? Guid.NewGuid().ToString());
@@ -25,7 +25,7 @@ public class PaymentTests
         var payment = CreatePayment(amount: 12345L);
 
         Assert.Equal(12345L, payment.Amount);
-        Assert.Equal("DHK0000001", payment.ReceiptNo);
+        Assert.Equal("1230000001", payment.ReceiptNo);
         Assert.IsType<long>(payment.Amount);
         Assert.False(payment.IsReversed);
         Assert.False(string.IsNullOrWhiteSpace(payment.IdempotencyKey));
@@ -42,7 +42,7 @@ public class PaymentTests
     [Theory]
     [InlineData("")]
     [InlineData("DHK1")]
-    [InlineData("DHK00000001")] // 11 chars
+    [InlineData("12300000001")] // 11 chars
     public void Payment_Create_RequiresExactlyTenCharacterReceiptNo(string receiptNo)
     {
         Assert.Throws<ArgumentException>(() => CreatePayment(receiptNo: receiptNo));
@@ -51,11 +51,11 @@ public class PaymentTests
     [Fact]
     public void Payment_FormatReceiptNo_CombinesBranchCodeAndSequence()
     {
-        Assert.Equal("DHK0000041", Payment.FormatReceiptNo("dhk", 41L));
-        Assert.Equal("UTT9999999", Payment.FormatReceiptNo("UTT", 9_999_999L));
-        Assert.Throws<ArgumentException>(() => Payment.FormatReceiptNo("DHKA", 1L));
-        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("DHK", 0L));
-        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("DHK", 10_000_000L));
+        Assert.Equal("1230000041", Payment.FormatReceiptNo("123", 41L));
+        Assert.Equal("9999999999", Payment.FormatReceiptNo("999", 9_999_999L));
+        Assert.Throws<ArgumentException>(() => Payment.FormatReceiptNo("12A", 1L));
+        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("123", 0L));
+        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("123", 10_000_000L));
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public class PaymentTests
     {
         Assert.Throws<ArgumentException>(() => new Payment(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            "DHK0000001", 100L, DhakaTime, Guid.NewGuid().ToString()));
+            "1230000001", 100L, DhakaTime, Guid.NewGuid().ToString()));
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public class PaymentTests
         Assert.Throws<ArgumentException>(() => CreatePayment(idempotencyKey: "  "));
         Assert.Throws<ArgumentException>(() => new Payment(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            "DHK0000001", 100L, Now, null!));
+            "1230000001", 100L, Now, null!));
     }
 
     [Fact]

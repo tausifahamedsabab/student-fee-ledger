@@ -162,7 +162,20 @@ List responses use the envelope
     both map consistently in the exception handler, and existing
     `DomainException` throws are preserved. Plain `GET /health` reports
     readiness (same checks as `/health/ready`); `/health/live` unchanged.
-17. **End-to-end browser tests (Playwright):** one serial spec
+18. **B3 setup APIs + Redis list cache:** branch codes are now exactly
+    three **numeric** digits (domain + FluentValidation; the frontend's
+    letter-allowing input will surface the server's 400 field error until
+    updated — frontend was out of scope). `POST /programs` creates the
+    program and its courses atomically (`fee` must be positive);
+    `PATCH /courses/{id}` updates only the current fee (snapshots are
+    immutable rows). `GET /branches` and `GET /programs` are cached in
+    Redis (`branches:all` / `programs:all`, JSON DTO payloads, TTL
+    `Cache:DefaultTtlMinutes` default 5) with silent PostgreSQL fallback
+    whenever Redis is unreachable; successful branch/program creation,
+    course creation, and course fee updates invalidate the affected key
+    only after the database commit succeeds. Redis remains cache-only —
+    never a source of truth for financial data.
+19. **End-to-end browser tests (Playwright):** one serial spec
     (`frontend/e2e/workflows.spec.ts`) drives the real UI against the
     real Docker Compose API/PostgreSQL — no mocked responses — on desktop
     Chromium and Pixel 7 projects. Tests share records created earlier in

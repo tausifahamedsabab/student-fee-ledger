@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ledger.Application.Branches;
 using Ledger.Domain.Entities;
 
 namespace Ledger.Api.Contracts;
@@ -11,5 +12,8 @@ public sealed record CreateBranchRequest(
 public sealed record BranchResponse(Guid Id, string Name, string Code)
 {
     public static BranchResponse From(Branch branch)
+        => new(branch.Id, branch.Name, branch.Code);
+
+    public static BranchResponse From(BranchDto branch)
         => new(branch.Id, branch.Name, branch.Code);
 }

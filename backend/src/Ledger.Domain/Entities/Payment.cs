@@ -73,6 +73,10 @@ public class Payment : Entity
     public static string FormatReceiptNo(string branchCode, long sequenceNumber)
     {
         var code = Guard.RequireFixedLengthString(branchCode, nameof(branchCode), 3).ToUpperInvariant();
+        if (!code.All(ch => ch is >= '0' and <= '9'))
+        {
+            throw new ArgumentException("Branch code must contain exactly 3 numeric digits.", nameof(branchCode));
+        }
         if (sequenceNumber <= 0 || sequenceNumber > 9_999_999L)
         {
             throw new DomainException("Receipt sequence is out of range for a 10-character receipt number.");

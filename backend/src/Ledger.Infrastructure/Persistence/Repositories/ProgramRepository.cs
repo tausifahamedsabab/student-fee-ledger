@@ -14,7 +14,9 @@ public sealed class ProgramRepository : IProgramRepository
     }
 
     public async Task<Program?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
-        => await _context.Programs.FindAsync(new object[] { id }, cancellationToken);
+        => await _context.Programs
+            .Include(x => x.Courses)
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public async Task AddAsync(Program program, CancellationToken cancellationToken = default)
     {
@@ -29,8 +31,14 @@ public sealed class ProgramRepository : IProgramRepository
     {
         var query = _context.Programs.AsNoTracking().AsQueryable();
         var totalCount = await query.CountAsync(cancellationToken);
+
+        // AsSplitQuery: one query for the page of programs, one for their
+        // courses (avoids cartesian explosion and N+1 navigation loads).
         var items = await query
+            .Include(x => x.Courses)
+            .AsSplitQuery()
             .OrderBy(p => p.Name)
+            .ThenBy(p => p.Id)
             .Skip(skip)
             .Take(take)
             .ToListAsync(cancellationToken);

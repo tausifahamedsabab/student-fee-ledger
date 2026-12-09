@@ -1,5 +1,7 @@
+using FluentValidation;
 using Ledger.Application.Admissions;
 using Ledger.Application.Branches;
+using Ledger.Application.Caching;
 using Ledger.Application.Common.Interfaces;
 using Ledger.Application.Courses;
 using Ledger.Application.Payments;
@@ -8,6 +10,7 @@ using Ledger.Application.Persistence.Repositories;
 using Ledger.Application.Programs;
 using Ledger.Application.Reports;
 using Ledger.Application.Students;
+using Ledger.Infrastructure.Caching;
 using Ledger.Infrastructure.Common;
 using Ledger.Infrastructure.Persistence;
 using Ledger.Infrastructure.Persistence.Repositories;
@@ -59,6 +62,26 @@ public static class DependencyInjection
                 return ConnectionMultiplexer.Connect(options);
             });
         }
+
+        // Cache: Redis-backed when Redis is configured, otherwise a no-op
+        // (services always fall back to PostgreSQL). TTL is configurable via
+        // Cache:DefaultTtlMinutes (default 5 minutes).
+        var cacheTtlMinutes = int.TryParse(configuration["Cache:DefaultTtlMinutes"], out var parsedTtlMinutes)
+            ? parsedTtlMinutes
+            : 5;
+        var cacheTtl = cacheTtlMinutes > 0 ? TimeSpan.FromMinutes(cacheTtlMinutes) : TimeSpan.FromMinutes(5);
+        if (!string.IsNullOrWhiteSpace(redisConnectionString))
+        {
+            services.AddSingleton<ICacheService>(sp =>
+                new RedisCacheService(sp.GetRequiredService<IConnectionMultiplexer>(), cacheTtl));
+        }
+        else
+        {
+            services.AddSingleton<ICacheService, NoOpCacheService>();
+        }
+
+        // FluentValidation validators from the Application assembly.
+        services.AddValidatorsFromAssembly(typeof(BranchService).Assembly);
 
         services.AddScoped<IBranchRepository, BranchRepository>();
         services.AddScoped<IBranchReceiptCounterRepository, BranchReceiptCounterRepository>();

@@ -3,6 +3,7 @@ using Ledger.Application.Courses;
 using Microsoft.AspNetCore.Mvc;
 using CreateCourseAppRequest = Ledger.Application.Courses.CreateCourseRequest;
 using CreateCourseHttpRequest = Ledger.Api.Contracts.CreateCourseRequest;
+using UpdateCourseFeeHttpRequest = Ledger.Api.Contracts.UpdateCourseFeeRequest;
 
 namespace Ledger.Api.Controllers;
 
@@ -30,6 +31,23 @@ public sealed class CoursesController(ICourseService courses) : ControllerBase
     {
         var result = await courses.ListAsync(programId, page, pageSize, cancellationToken);
         return Ok(PagedResponse<CourseResponse>.From(result, CourseResponse.From));
+    }
+
+    /// <summary>
+    /// Updates only the course's current fee. Existing student_courses
+    /// admission snapshots are never modified.
+    /// </summary>
+    [HttpPatch("{id:guid}")]
+    public async Task<ActionResult<CourseResponse>> UpdateFee(
+        Guid id,
+        [FromBody] UpdateCourseFeeHttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        var course = await courses.UpdateFeeAsync(
+            id,
+            new Ledger.Application.Courses.UpdateCourseFeeRequest(request.Fee),
+            cancellationToken);
+        return Ok(CourseResponse.From(course));
     }
 
     [HttpGet("{id:guid}")]

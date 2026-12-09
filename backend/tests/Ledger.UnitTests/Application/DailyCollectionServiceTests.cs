@@ -17,7 +17,7 @@ public class DailyCollectionServiceTests
         public HashSet<Guid> Ids { get; } = new();
 
         public Task<Branch?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
-            => Task.FromResult(Ids.Contains(id) ? Branch.Create("Dhaka", "DHK") : null);
+            => Task.FromResult(Ids.Contains(id) ? Branch.Create("Dhaka", "123") : null);
 
         public Task AddAsync(Branch branch, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
@@ -78,7 +78,7 @@ public class DailyCollectionServiceTests
         _receiptSequence++;
         return new Payment(
             Guid.NewGuid(), StudentId, BranchId,
-            Payment.FormatReceiptNo("DHK", _receiptSequence),
+            Payment.FormatReceiptNo("123", _receiptSequence),
             amount, receivedAtUtc, Guid.NewGuid().ToString());
     }
 

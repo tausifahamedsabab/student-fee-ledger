@@ -2,6 +2,7 @@ using Ledger.Api.Contracts;
 using Ledger.Application.Programs;
 using Microsoft.AspNetCore.Mvc;
 using CreateProgramAppRequest = Ledger.Application.Programs.CreateProgramRequest;
+using CreateProgramCourseAppRequest = Ledger.Application.Programs.CreateProgramCourseRequest;
 using CreateProgramHttpRequest = Ledger.Api.Contracts.CreateProgramRequest;
 
 namespace Ledger.Api.Controllers;
@@ -15,7 +16,11 @@ public sealed class ProgramsController(IProgramService programs) : ControllerBas
         [FromBody] CreateProgramHttpRequest request,
         CancellationToken cancellationToken)
     {
-        var program = await programs.CreateAsync(new CreateProgramAppRequest(request.Name), cancellationToken);
+        var program = await programs.CreateAsync(
+            new CreateProgramAppRequest(
+                request.Name,
+                request.Courses.Select(c => new CreateProgramCourseAppRequest(c.Name, c.Fee)).ToList()),
+            cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id = program.Id }, ProgramResponse.From(program));
     }
 

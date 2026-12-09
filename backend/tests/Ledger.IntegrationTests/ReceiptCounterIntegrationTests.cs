@@ -42,7 +42,7 @@ public class ReceiptCounterIntegrationTests
             new SystemClock());
 
     private static string RandomBranchCode()
-        => Guid.NewGuid().ToString("N")[..3].ToUpperInvariant();
+        => (Math.Abs(Guid.NewGuid().GetHashCode()) % 1000).ToString("D3");
 
     private static async Task<SeededBranch> SeedBranchAsync(string connectionString)
     {

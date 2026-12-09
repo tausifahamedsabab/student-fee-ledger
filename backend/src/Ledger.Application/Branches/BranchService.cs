@@ -1,3 +1,6 @@
+using FluentValidation;
+using AppValidationException = Ledger.Application.Common.Exceptions.ValidationException;
+using Ledger.Application.Caching;
 using Ledger.Application.Common;
 using Ledger.Application.Common.Exceptions;
 using Ledger.Application.Common.Interfaces;
@@ -12,51 +15,77 @@ public sealed class BranchService : IBranchService
     private readonly IBranchRepository _branches;
     private readonly IBranchReceiptCounterRepository _counters;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IValidator<CreateBranchRequest> _validator;
+    private readonly ICacheService _cache;
 
     public BranchService(
         IBranchRepository branches,
         IBranchReceiptCounterRepository counters,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IValidator<CreateBranchRequest> validator,
+        ICacheService cache)
     {
         _branches = branches ?? throw new ArgumentNullException(nameof(branches));
         _counters = counters ?? throw new ArgumentNullException(nameof(counters));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+        _validator = validator ?? throw new ArgumentNullException(nameof(validator));
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     }
 
-    public Task<Branch> CreateAsync(CreateBranchRequest request, CancellationToken cancellationToken = default)
+    public async Task<Branch> CreateAsync(CreateBranchRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        return _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        var validation = await _validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
         {
-            var branch = Branch.Create(request.Name, request.Code);
-            var counter = BranchReceiptCounter.Create(branch.Id);
+            throw AppValidationException.FromFailures(validation.Errors);
+        }
 
-            await _branches.AddAsync(branch, ct);
+        var branch = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var created = Branch.Create(request.Name, request.Code);
+            var counter = BranchReceiptCounter.Create(created.Id);
+
+            await _branches.AddAsync(created, ct);
             await _counters.AddAsync(counter, ct);
             await _unitOfWork.SaveChangesAsync(ct);
-            return branch;
+            return created;
         }, cancellationToken);
+
+        // Only successful writes invalidate the cache.
+        await _cache.RemoveAsync(CacheKeys.BranchesAll, cancellationToken);
+        return branch;
     }
 
-    public async Task<PagedResult<Branch>> ListAsync(
+    public async Task<PagedResult<BranchDto>> ListAsync(
         int? page = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default)
     {
         var paging = Pagination.Normalize(page, pageSize);
-        var (items, totalCount) = await _branches.ListAsync(paging.Skip, paging.Take, cancellationToken);
-        return new PagedResult<Branch>(items, totalCount, paging.Page, paging.PageSize);
+
+        var all = await _cache.GetAsync<List<BranchDto>>(CacheKeys.BranchesAll, cancellationToken);
+        if (all is null)
+        {
+            var (items, _) = await _branches.ListAsync(0, int.MaxValue, cancellationToken);
+            all = items.Select(BranchDto.From).ToList();
+            await _cache.SetAsync(CacheKeys.BranchesAll, all, cancellationToken: cancellationToken);
+        }
+
+        var pageItems = all.Skip(paging.Skip).Take(paging.Take).ToList();
+        return new PagedResult<BranchDto>(pageItems, all.Count, paging.Page, paging.PageSize);
     }
 
-    public async Task<Branch> GetAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<BranchDto> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
         if (id == Guid.Empty)
         {
-            throw ValidationException.Single("id", "A non-empty branch id is required.");
+            throw AppValidationException.Single("id", "A non-empty branch id is required.");
         }
 
-        return await _branches.GetByIdAsync(id, cancellationToken)
+        var branch = await _branches.GetByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException("Branch", id);
+        return BranchDto.From(branch);
     }
 }

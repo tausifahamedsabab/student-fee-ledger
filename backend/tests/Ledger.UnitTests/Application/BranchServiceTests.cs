@@ -1,4 +1,5 @@
 using Ledger.Application.Branches;
+using Ledger.Application.Caching;
 using Ledger.Application.Common.Exceptions;
 using Ledger.Application.Common.Interfaces;
 using Ledger.Application.Persistence.Repositories;
@@ -32,6 +33,7 @@ public class BranchServiceTests
     private sealed class FakeBranchRepository : IBranchRepository
     {
         public Dictionary<Guid, Branch> Branches { get; } = new();
+        public int ListCallCount { get; private set; }
 
         public Task<Branch?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
             => Task.FromResult(Branches.TryGetValue(id, out var branch) ? branch : null);
@@ -44,8 +46,11 @@ public class BranchServiceTests
 
         public Task<(IReadOnlyList<Branch> Items, int TotalCount)> ListAsync(
             int skip, int take, CancellationToken cancellationToken = default)
-            => Task.FromResult<(IReadOnlyList<Branch>, int)>((
+        {
+            ListCallCount++;
+            return Task.FromResult<(IReadOnlyList<Branch>, int)>((
                 Branches.Values.ToList(), Branches.Count));
+        }
     }
 
     private sealed class FakeCounterRepository : IBranchReceiptCounterRepository
@@ -62,43 +67,117 @@ public class BranchServiceTests
         }
     }
 
-    [Fact]
-    public async Task Create_CreatesBranchAndReceiptCounterInOneTransaction()
+    private sealed class FakeCacheService : ICacheService
     {
-        var uow = new FakeUnitOfWork();
-        var branches = new FakeBranchRepository();
-        var counters = new FakeCounterRepository();
-        var service = new BranchService(branches, counters, uow);
+        public Dictionary<string, object?> Store { get; } = new();
+        public List<string> RemovedKeys { get; } = new();
+        public int SetCount { get; private set; }
 
-        var branch = await service.CreateAsync(new CreateBranchRequest(" Dhaka Main ", "dhk"));
+        public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default)
+            => Task.FromResult(Store.TryGetValue(key, out var value) ? (T?)value : default);
 
-        Assert.Equal("Dhaka Main", branch.Name);
-        Assert.Equal("DHK", branch.Code);
-        Assert.True(uow.TransactionCommitted);
-        Assert.Equal(1, uow.SaveChangesCallCount);
-        Assert.Single(counters.Counters);
-        Assert.Equal(branch.Id, counters.Counters[0].BranchId);
-        Assert.Equal(0L, counters.Counters[0].LastNumber);
-        Assert.Contains(branch.Id, branches.Branches.Keys);
+        public Task SetAsync<T>(string key, T value, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
+        {
+            Store[key] = value;
+            SetCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
+        {
+            RemovedKeys.Add(key);
+            Store.Remove(key);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class Fixture
+    {
+        public FakeBranchRepository Branches { get; } = new();
+        public FakeCounterRepository Counters { get; } = new();
+        public FakeUnitOfWork UnitOfWork { get; } = new();
+        public FakeCacheService Cache { get; } = new();
+        public BranchService Service { get; }
+
+        public Fixture()
+        {
+            Service = new BranchService(Branches, Counters, UnitOfWork, new CreateBranchRequestValidator(), Cache);
+        }
     }
 
     [Fact]
-    public async Task Create_BranchCodeNotExactlyThreeCharacters_IsRejected()
+    public async Task Create_ValidNumericCode_CreatesBranchAndCounter_AndInvalidatesCache()
     {
-        var service = new BranchService(
-            new FakeBranchRepository(), new FakeCounterRepository(), new FakeUnitOfWork());
+        var fixture = new Fixture();
 
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => service.CreateAsync(new CreateBranchRequest("Dhaka", "DHKA")));
+        var branch = await fixture.Service.CreateAsync(new CreateBranchRequest(" Dhaka Main ", "123"));
+
+        Assert.Equal("Dhaka Main", branch.Name);
+        Assert.Equal("123", branch.Code);
+        Assert.True(fixture.UnitOfWork.TransactionCommitted);
+        Assert.Equal(1, fixture.UnitOfWork.SaveChangesCallCount);
+        Assert.Single(fixture.Counters.Counters);
+        Assert.Equal(branch.Id, fixture.Counters.Counters[0].BranchId);
+        Assert.Equal(0L, fixture.Counters.Counters[0].LastNumber);
+        Assert.Contains(CacheKeys.BranchesAll, fixture.Cache.RemovedKeys);
+    }
+
+    [Theory]
+    [InlineData("12")]     // too short
+    [InlineData("1234")]   // too long
+    [InlineData("12A")]    // letter
+    [InlineData("ABC")]    // letters
+    [InlineData("1 3")]    // inner space
+    [InlineData("")]       // empty
+    public async Task Create_InvalidCode_RejectedWithFieldError_AndCacheUntouched(string code)
+    {
+        var fixture = new Fixture();
+
+        var error = await Assert.ThrowsAsync<ValidationException>(
+            () => fixture.Service.CreateAsync(new CreateBranchRequest("Dhaka", code)));
+
+        Assert.True(error.Errors.ContainsKey("code"), $"expected 'code' errors, got: {string.Join(",", error.Errors.Keys)}");
+        Assert.Empty(fixture.Branches.Branches);
+        Assert.Empty(fixture.Counters.Counters);
+        Assert.Empty(fixture.Cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task Create_BlankName_RejectedWithFieldError()
+    {
+        var fixture = new Fixture();
+
+        var error = await Assert.ThrowsAsync<ValidationException>(
+            () => fixture.Service.CreateAsync(new CreateBranchRequest("  ", "123")));
+
+        Assert.True(error.Errors.ContainsKey("name"));
+        Assert.Empty(fixture.Cache.RemovedKeys);
+    }
+
+    [Fact]
+    public async Task List_UsesCache_WhenPopulated_AndPopulatesOnMiss()
+    {
+        var fixture = new Fixture();
+        fixture.Branches.Branches[Guid.NewGuid()] = Branch.Create("Cached Branch", "456");
+
+        var first = await fixture.Service.ListAsync(page: 1, pageSize: 20);
+        Assert.Equal(1, first.TotalCount);
+        Assert.Equal("456", first.Items[0].Code);
+        Assert.Equal(1, fixture.Branches.ListCallCount);
+        Assert.Equal(1, fixture.Cache.SetCount);
+
+        // Second call is served from cache (repository not queried again).
+        var second = await fixture.Service.ListAsync(page: 1, pageSize: 20);
+        Assert.Equal(1, second.TotalCount);
+        Assert.Equal(1, fixture.Branches.ListCallCount);
     }
 
     [Fact]
     public async Task Get_MissingBranch_ThrowsNotFound()
     {
-        var service = new BranchService(
-            new FakeBranchRepository(), new FakeCounterRepository(), new FakeUnitOfWork());
+        var fixture = new Fixture();
 
         await Assert.ThrowsAsync<NotFoundException>(
-            () => service.GetAsync(Guid.NewGuid()));
+            () => fixture.Service.GetAsync(Guid.NewGuid()));
     }
 }

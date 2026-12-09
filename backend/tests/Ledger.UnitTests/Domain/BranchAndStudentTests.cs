@@ -8,12 +8,12 @@ public class BranchAndStudentTests
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void Branch_Create_TrimsAndUppercasesCode()
+    public void Branch_Create_TrimsCode()
     {
-        var branch = Branch.Create("  Dhaka Main  ", " dhk ");
+        var branch = Branch.Create("  Dhaka Main  ", " 123 ");
 
         Assert.Equal("Dhaka Main", branch.Name);
-        Assert.Equal("DHK", branch.Code);
+        Assert.Equal("123", branch.Code);
     }
 
     [Theory]
@@ -22,15 +22,17 @@ public class BranchAndStudentTests
     [InlineData(null)]
     public void Branch_Create_RequiresName(string? name)
     {
-        Assert.Throws<ArgumentException>(() => Branch.Create(name!, "DHK"));
+        Assert.Throws<ArgumentException>(() => Branch.Create(name!, "123"));
     }
 
     [Theory]
-    [InlineData("D")]
-    [InlineData("DH")]
-    [InlineData("DHKA")]
-    [InlineData("DHKX")]
-    public void Branch_Create_RequiresExactlyThreeCharacterCode(string code)
+    [InlineData("12")]    // too short
+    [InlineData("1234")]  // too long
+    [InlineData("12A")]   // letter
+    [InlineData("ABC")]   // letters
+    [InlineData("1 3")]   // space inside
+    [InlineData("ab1")]   // lowercase letters
+    public void Branch_Create_RequiresExactlyThreeNumericDigits(string code)
     {
         Assert.Throws<ArgumentException>(() => Branch.Create("Dhaka", code));
     }
@@ -38,7 +40,7 @@ public class BranchAndStudentTests
     [Fact]
     public void Branch_Create_RequiresNonEmptyId()
     {
-        Assert.Throws<ArgumentException>(() => new Branch(Guid.Empty, "Dhaka", "DHK"));
+        Assert.Throws<ArgumentException>(() => new Branch(Guid.Empty, "Dhaka", "123"));
     }
 
     [Fact]

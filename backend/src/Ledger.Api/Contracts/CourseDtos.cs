@@ -9,6 +9,9 @@ public sealed record CreateCourseRequest(
     // Whole Taka (long, column `fee`). Non-negativity enforced by the domain (400).
     long FeeAmount);
 
+/// <summary>PATCH body: JSON field `fee`, whole Taka, must be positive.</summary>
+public sealed record UpdateCourseFeeRequest(long Fee);
+
 public sealed record CourseResponse(Guid Id, Guid ProgramId, string Name, long FeeAmount)
 {
     public static CourseResponse From(Course course)

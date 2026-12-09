@@ -159,7 +159,7 @@ public class AdmissionStudentTests
 
         public Fixture()
         {
-            Branch = Branch.Create("Dhaka Main", "DHK");
+            Branch = Branch.Create("Dhaka Main", "123");
             Branches.Branches[Branch.Id] = Branch;
             Program = Program.Create("Class 6", Now);
             Programs.Programs[Program.Id] = Program;
@@ -244,8 +244,8 @@ public class AdmissionStudentTests
             fixture.Branch.Id, fixture.Program.Id, "Karim", "0181", [course.Id], DiscountPercent: 10m));
         var student = result.Student;
 
-        var posted = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000001", 4000L, Now, Guid.NewGuid().ToString());
-        var reversed = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000002", 1000L, Now, Guid.NewGuid().ToString());
+        var posted = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000001", 4000L, Now, Guid.NewGuid().ToString());
+        var reversed = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000002", 1000L, Now, Guid.NewGuid().ToString());
         PaymentReversal.CreateForPayment(reversed, "Mistake", Guid.NewGuid().ToString(), Now.AddHours(1));
         fixture.Payments.Payments.Add(posted);
         fixture.Payments.Payments.Add(reversed);
