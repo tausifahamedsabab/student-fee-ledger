@@ -10,20 +10,19 @@
 
 services:
   postgres:
-    image: postgres:17
+    image: postgres:16
     container_name: sfl-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-student_fee_ledger}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-dev-only}
-    # Bound to localhost only: this stack is for local development.
+      POSTGRES_DB: ${POSTGRES_DB:-ledger}
+      POSTGRES_USER: ${POSTGRES_USER:-ledger}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ledger}
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-student_fee_ledger}\""]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-ledger}\" -d \"$${POSTGRES_DB:-ledger}\""]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -37,7 +36,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-dev-only}
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change-me-dev-only}"]
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -63,7 +62,7 @@ services:
       ASPNETCORE_URLS: http://+:8080
       # Service names below are the Compose service names — they resolve on
       # the internal Docker network regardless of host ports.
-      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-student_fee_ledger};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-change-me-dev-only}
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-ledger}
       ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-change-me-dev-only},abortConnect=false
       # Opt-in startup migrations (used by CI E2E; default off locally).
       Database__AutoMigrate: ${DATABASE_AUTO_MIGRATE:-false}
@@ -71,5 +70,5 @@ services:
       - "127.0.0.1:${API_PORT:-8080}:8080"
 
 volumes:
-  postgres-data:
+  pgdata:
   redis-data:

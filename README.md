@@ -24,7 +24,7 @@ Services:
 
 | Service | Container | Host port | Notes |
 | --- | --- | --- | --- |
-| PostgreSQL 17 | `sfl-postgres` | `5432` (`POSTGRES_PORT`) | Data in named volume `postgres-data` |
+| PostgreSQL 16 | `sfl-postgres` | `5432` (`POSTGRES_PORT`) | Data in named volume `pgdata` |
 | Redis 7 | `sfl-redis` | `6379` (`REDIS_PORT`) | AOF persistence in volume `redis-data`; password from `.env` |
 | API (.NET 10) | `sfl-api` | `8080` (`API_PORT`) | Waits for healthy PostgreSQL/Redis before starting |
 
@@ -49,7 +49,7 @@ docker compose down -v         # stop and DELETE all local data (fresh start)
 
 ```bash
 docker compose logs -f postgres redis
-docker compose exec postgres psql -U postgres -d student_fee_ledger
+docker compose exec postgres psql -U ledger -d ledger
 docker compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
 docker compose build api       # rebuild just the API image
 ```
@@ -64,7 +64,7 @@ docker compose build api       # rebuild just the API image
 nothing is hardcoded:
 
 ```bash
-export POSTGRES_DB=student_fee_ledger
+export POSTGRES_DB=ledger
 export POSTGRES_USER=sfl
 export POSTGRES_PASSWORD='<strong secret>'
 export REDIS_PASSWORD='<strong secret>'
@@ -142,14 +142,14 @@ localhost:5432). A design-time factory
 ```bash
 cd backend
 # PowerShell (values must match your root .env):
-$env:LEDGER_CONNECTION_STRING = "Host=localhost;Port=5432;Database=student_fee_ledger;Username=postgres;Password=change-me-dev-only"
+$env:LEDGER_CONNECTION_STRING = "Host=localhost;Port=5432;Database=ledger;Username=ledger;Password=ledger"
 dotnet ef database update --project src/Ledger.Infrastructure --startup-project src/Ledger.Infrastructure
 ```
 
 Equivalent tools command for bash:
 
 ```bash
-LEDGER_CONNECTION_STRING='Host=localhost;Port=5432;Database=student_fee_ledger;Username=postgres;Password=change-me-dev-only' \
+LEDGER_CONNECTION_STRING='Host=localhost;Port=5432;Database=ledger;Username=ledger;Password=ledger' \
   dotnet ef database update --project src/Ledger.Infrastructure --startup-project src/Ledger.Infrastructure
 ```
 
@@ -218,7 +218,7 @@ npm test               # Vitest unit tests
 
 | Variable | Default in `.env.example` | Used by |
 | --- | --- | --- |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `student_fee_ledger` / `postgres` / `change-me-dev-only` | PostgreSQL container, API connection string |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `ledger` / `ledger` / `ledger` | PostgreSQL container, API connection string |
 | `POSTGRES_PORT` | `5432` | Host port publishing |
 | `REDIS_PASSWORD` / `REDIS_PORT` | `change-me-dev-only` / `6379` | Redis container, API connection string |
 | `API_PORT` | `8080` | Host port publishing for the API |
