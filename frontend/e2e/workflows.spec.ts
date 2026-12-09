@@ -150,7 +150,7 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     await page.getByLabel('Branch name').fill('Bad Code Branch');
     await page.getByLabel('Branch code').fill('AB');
     await page.getByRole('button', { name: 'Create branch', exact: true }).click();
-    await expect(page.getByText('Branch code must be exactly 3 characters (letters/digits).')).toBeVisible();
+    await expect(page.getByText('Branch code must be exactly 3 numeric digits.')).toBeVisible();
   });
 
   test('create branch via Setup and verify it appears', async ({ page }) => {
