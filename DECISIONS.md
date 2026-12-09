@@ -1,0 +1,96 @@
+# Design decisions
+
+## REST API shape (implemented)
+
+Base route prefix: `/api`. Money is exchanged as JSON numbers that are
+always whole-Taka integers (`long` on the server); discount percentages are
+JSON numbers bound to `decimal`. Enum values (`PaymentMethod`,
+`EnrollmentStatus`) are exchanged as names via `JsonStringEnumConverter`.
+
+| Endpoint | Purpose | Success |
+| --- | --- | --- |
+| `POST /api/branches` | Create branch (+ its receipt counter, same transaction) | 201 |
+| `GET /api/branches?activeOnly=&page=&pageSize=` | List branches | 200 paged |
+| `GET /api/branches/{id}` | Get branch | 200 |
+| `POST /api/courses` | Create course for a branch | 201 |
+| `GET /api/courses?branchId=&activeOnly=&page=&pageSize=` | List courses | 200 paged |
+| `GET /api/courses/{id}` | Get course | 200 |
+| `POST /api/admissions` | Admit student + first enrollment (fee snapshots) atomically | 201 |
+| `GET /api/students?branchId=&search=&page=&pageSize=` | Search students (name/code/phone) | 200 paged |
+| `GET /api/students/{id}` | Student details incl. enrollments + net-paid/outstanding | 200 |
+| `POST /api/enrollments` | Enroll an existing student in courses | 201 |
+| `GET /api/enrollments?studentId=&branchId=&status=&page=&pageSize=` | List enrollments | 200 paged |
+| `GET /api/enrollments/{id}` | Get enrollment with courses + computed totals | 200 |
+| `POST /api/enrollments/{id}/courses` | Add a course (snapshots current fee) | 201 |
+| `POST /api/enrollments/{id}/cancel` | Cancel enrollment | 200 |
+| `POST /api/payments` | Record payment (transactional gapless receipt number) | 201 |
+| `GET /api/payments?enrollmentId=` | List payments of an enrollment | 200 |
+| `GET /api/payments/{id}` | Get payment (incl. reversal if any) | 200 |
+| `POST /api/payments/{id}/reversals` | Fully reverse a payment (original row untouched) | 201 |
+| `GET /api/reports/daily-collection?branchId=&date=YYYY-MM-DD` | Daily collection for a Dhaka business day | 200 |
+
+List responses use the envelope
+`{ items, totalCount, page, pageSize, totalPages }` with `page` default 1,
+`pageSize` default 20, clamped to 1..100.
+
+## Decisions
+
+1. **Admission is its own endpoint** (`POST /api/admissions`) rather than
+   `POST /api/students`: admission atomically creates the student *and*
+   their first enrollment with fee snapshots, which is a distinct use case
+   from a bare student record. There is intentionally no plain
+   `POST /api/students` yet to avoid two creation paths.
+2. **Reversals are full-only** (`POST /api/payments/{id}/reversals` reverses
+   the entire amount). Partial corrections are modelled as reversing the
+   wrong payment and recording a new correct payment — both auditable.
+3. **Daily collection semantics:** `totalCollectedAmount`/`postedCount`/
+   `byMethod` include only non-reversed payments; reversed payments are
+   reported separately (`reversedCount`/`reversedAmount`) and excluded from
+   totals. The `date` parameter is an Asia/Dhaka business day, queried as
+   the half-open UTC range [Dhaka midnight, next Dhaka midnight) via
+   `Ledger.Domain.Services.DhakaDay` (fixed UTC+6; server timezone unused).
+4. **Student details** (`GET /api/students/{id}`) composes enrollments with
+   per-enrollment `netPaidAmount` (payments minus reversals, from the
+   database) and `outstandingAmount` (payable after discount minus net
+   paid; negative means the student holds a credit from overpayment).
+5. **Error mapping (RFC 7807):** validation → 400 (`ValidationException`
+   and model-state errors carry an `errors` extension), missing references
+   → 404 (`NotFoundException`), business-rule violations → 422
+   (`DomainException`), unique/foreign-key and optimistic-concurrency
+   conflicts → 409 (from PostgreSQL constraint violations `23505`/`23503`
+   and EF concurrency exceptions). Unknown errors fall through to the
+   default 500 ProblemDetails.
+6. **Duplicate branch/course codes** are not pre-checked in services; the
+   database unique indexes are the race-safe guard and surface as 409.
+7. **Migrations:** the existing `InitialCreate` migration already matches
+   the implemented model (verified with
+   `dotnet ef migrations has-pending-model-changes`); implementing the API
+   required no model changes, so no new migration was generated. The API
+   does not auto-apply migrations on startup.
+8. **Timestamps:** clients may optionally supply `enrolledAtUtc` /
+   `paidAtUtc`; values must have zero UTC offset or the request is rejected
+   with 400. When omitted, the server clock (`IClock`, UTC) is used.
+9. **Frontend alignment (done):** the frontend now targets this API
+   contract exactly — mock DTOs (`AcademicClass`, `FeeHead`,
+   `discountBasisPoints`, payment method `Bank`, guardian/class fields)
+   were replaced with the backend shapes (`Course`, `Enrollment` with
+   `decimal DiscountPercent`, `BankTransfer`, minimal `Student`), mock
+   data was deleted, and all pages call the real endpoints. The frontend
+   displays server-computed totals/balances; its only local money math is
+   formatting integer Taka and a clearly labelled admission preview.
+   The API gained a CORS policy for the Vite origins
+   (`Cors:AllowedOrigins`, default localhost:5173/4173).
+
+10. **No authentication (deliberate):** neither the original assignment nor
+    `AGENTS.md` requires auth, so none was invented. The API must only be
+    exposed on trusted/localhost networks until auth is added. Related
+    hardening applied in the final audit: Compose publishes ports on
+    `127.0.0.1` only, committed credential strings are dev placeholders
+    matching `.env.example` (real secrets come from the environment), the
+    template WeatherForecast endpoint and other dead scaffolding were
+    removed, and DB conflict responses are generic (no SQL details leak).
+11. **Reversal concurrency:** two concurrent reversals of the same payment
+    race on the unique index `ux_payment_reversals_payment_id`; exactly
+    one commits and the loser surfaces as 409 (unique violation) or 422
+    (domain guard) depending on timing — both are correct, PostgreSQL is
+    the arbiter. Covered by a live integration test.

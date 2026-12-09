@@ -1,6 +1,17 @@
-@Ledger.Api_HostAddress = http://localhost:5064
+@Ledger.Api_HostAddress = http://localhost:8080
 
-GET {{Ledger.Api_HostAddress}}/weatherforecast/
+GET {{Ledger.Api_HostAddress}}/api/branches
 Accept: application/json
+
+###
+
+POST {{Ledger.Api_HostAddress}}/api/branches
+Content-Type: application/json
+
+{
+  "name": "Main Campus",
+  "code": "MAIN",
+  "address": "Dhaka"
+}
 
 ###

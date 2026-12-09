@@ -1,0 +1,73 @@
+# Student Fee Ledger — local development infrastructure.
+#
+# Usage:
+#   cp .env.example .env   (then optionally edit values for your machine)
+#   docker compose up -d --build
+#
+# All credentials below come from the root .env file. The defaults are
+# development-only placeholders from .env.example — never use them anywhere
+# real, and never commit a filled-in .env (it is git-ignored).
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: sfl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-student_fee_ledger}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-dev-only}
+    # Bound to localhost only: this stack is for local development.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-student_fee_ledger}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: sfl-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-dev-only}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change-me-dev-only}"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: sfl-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      # Service names below are the Compose service names — they resolve on
+      # the internal Docker network regardless of host ports.
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-student_fee_ledger};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-change-me-dev-only}
+      ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-change-me-dev-only},abortConnect=false
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+
+volumes:
+  postgres-data:
+  redis-data:
