@@ -10,59 +10,47 @@ namespace Ledger.Application.Courses;
 public sealed class CourseService : ICourseService
 {
     private readonly ICourseRepository _courses;
-    private readonly IBranchRepository _branches;
+    private readonly IProgramRepository _programs;
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IClock _clock;
 
     public CourseService(
         ICourseRepository courses,
-        IBranchRepository branches,
-        IUnitOfWork unitOfWork,
-        IClock clock)
+        IProgramRepository programs,
+        IUnitOfWork unitOfWork)
     {
         _courses = courses ?? throw new ArgumentNullException(nameof(courses));
-        _branches = branches ?? throw new ArgumentNullException(nameof(branches));
+        _programs = programs ?? throw new ArgumentNullException(nameof(programs));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
     public async Task<Course> CreateAsync(CreateCourseRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (request.BranchId == Guid.Empty)
+        if (request.ProgramId == Guid.Empty)
         {
-            throw ValidationException.Single("branchId", "BranchId is required.");
+            throw ValidationException.Single("programId", "ProgramId is required.");
         }
 
-        if (await _branches.GetByIdAsync(request.BranchId, cancellationToken) is null)
+        if (await _programs.GetByIdAsync(request.ProgramId, cancellationToken) is null)
         {
-            throw new NotFoundException("Branch", request.BranchId);
+            throw new NotFoundException("Program", request.ProgramId);
         }
 
-        var course = Course.Create(
-            request.BranchId,
-            request.Name,
-            request.Code,
-            request.FeeAmount,
-            _clock.UtcNow,
-            request.Description,
-            request.DurationMonths);
-
+        var course = Course.Create(request.ProgramId, request.Name, request.FeeAmount);
         await _courses.AddAsync(course, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return course;
     }
 
     public async Task<PagedResult<Course>> ListAsync(
-        Guid? branchId = null,
-        bool? activeOnly = null,
+        Guid? programId = null,
         int? page = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default)
     {
         var paging = Pagination.Normalize(page, pageSize);
-        var (items, totalCount) = await _courses.ListAsync(branchId, activeOnly, paging.Skip, paging.Take, cancellationToken);
+        var (items, totalCount) = await _courses.ListAsync(programId, paging.Skip, paging.Take, cancellationToken);
         return new PagedResult<Course>(items, totalCount, paging.Page, paging.PageSize);
     }
 

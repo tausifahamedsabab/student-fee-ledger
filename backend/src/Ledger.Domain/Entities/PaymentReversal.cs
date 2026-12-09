@@ -3,25 +3,22 @@ using Ledger.Domain.Common;
 namespace Ledger.Domain.Entities;
 
 /// <summary>
-/// Full reversal of a payment — the only permitted correction to a payment.
-/// Immutable like <see cref="Payment"/> itself, and unique per payment
-/// (a payment can be reversed at most once; this is also enforced by a
-/// unique index on PaymentId in the database).
+/// Required schema: payment_reversals(id, payment_id UNIQUE, reason,
+/// reversed_at TIMESTAMPTZ, idempotency_key UNIQUE). Full reversal only —
+/// the reversed amount is always the original payment's amount (derived,
+/// not stored). A payment can be reversed at most once (domain guard +
+/// unique indexes in the database). Immutable like Payment itself.
 /// </summary>
 public class PaymentReversal : Entity
 {
     public Guid PaymentId { get; private set; }
 
-    /// <summary>Reversed amount in whole Taka; always equals the payment amount.</summary>
-    public long Amount { get; private set; }
-
     public string Reason { get; private set; } = string.Empty;
-
-    public string ReversedBy { get; private set; } = string.Empty;
 
     public DateTimeOffset ReversedAtUtc { get; private set; }
 
-    public DateTimeOffset CreatedAtUtc { get; private set; }
+    /// <summary>Client-supplied idempotency key; unique in the database.</summary>
+    public string IdempotencyKey { get; private set; } = string.Empty;
 
     public virtual Payment Payment { get; private set; } = null!;
 
@@ -32,33 +29,25 @@ public class PaymentReversal : Entity
     public PaymentReversal(
         Guid id,
         Guid paymentId,
-        long amount,
         string reason,
-        string reversedBy,
-        DateTimeOffset reversedAtUtc,
-        DateTimeOffset? createdAtUtc = null)
+        string idempotencyKey,
+        DateTimeOffset reversedAtUtc)
         : base(id)
     {
         PaymentId = Guard.RequireNotEmptyGuid(paymentId, nameof(paymentId));
-        Guard.RequireGreaterThanZero(amount, nameof(amount));
-        Amount = amount;
         Reason = Guard.RequireRequiredString(reason, nameof(reason), 1000);
-        ReversedBy = Guard.RequireRequiredString(reversedBy, nameof(reversedBy), 200);
-        Guard.RequireUtc(reversedAtUtc, nameof(reversedAtUtc));
-        ReversedAtUtc = reversedAtUtc;
-        CreatedAtUtc = createdAtUtc is null
-            ? reversedAtUtc
-            : Guard.RequireUtc(createdAtUtc.Value, nameof(createdAtUtc));
+        IdempotencyKey = Guard.RequireRequiredString(idempotencyKey, nameof(idempotencyKey), 100);
+        ReversedAtUtc = Guard.RequireUtc(reversedAtUtc, nameof(reversedAtUtc));
     }
 
     /// <summary>
-    /// Creates a full reversal for <paramref name="payment"/>. Throws if the
-    /// payment has already been reversed.
+    /// Creates the (single, full) reversal for <paramref name="payment"/>.
+    /// Throws if the payment has already been reversed.
     /// </summary>
     public static PaymentReversal CreateForPayment(
         Payment payment,
         string reason,
-        string reversedBy,
+        string idempotencyKey,
         DateTimeOffset reversedAtUtc)
     {
         ArgumentNullException.ThrowIfNull(payment);
@@ -70,11 +59,11 @@ public class PaymentReversal : Entity
         var reversal = new PaymentReversal(
             Guid.NewGuid(),
             payment.Id,
-            payment.Amount,
             reason,
-            reversedBy,
+            idempotencyKey,
             reversedAtUtc);
         payment.AttachReversal(reversal);
+        reversal.Payment = payment;
         return reversal;
     }
 }

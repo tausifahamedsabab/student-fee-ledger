@@ -10,30 +10,23 @@ public sealed class BranchReceiptCounterConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("branch_receipt_counters", t =>
             t.HasCheckConstraint(
-                "ck_branch_receipt_counters_last_receipt_number",
-                "\"last_receipt_number\" >= 0"));
-        // BranchId is both the primary key and the FK to branches (1:1).
+                "ck_branch_receipt_counters_last_number",
+                "\"last_number\" >= 0"));
+        // Required schema: branch_id PRIMARY KEY + FK; last_number BIGINT.
         builder.HasKey(x => x.BranchId);
 
         builder.Property(x => x.BranchId)
             .HasColumnName("branch_id")
             .ValueGeneratedNever()
             .IsRequired();
-        // Client-managed counter value. NEVER backed by a PostgreSQL-generated value: it is incremented with UPDATE ... RETURNING inside the
+        // Client-managed counter value. NEVER backed by a PostgreSQL
+        // sequence: incremented with UPDATE ... RETURNING inside the
         // payment transaction (see ReceiptNumberAllocator).
-        builder.Property(x => x.LastReceiptNumber)
-            .HasColumnName("last_receipt_number")
+        builder.Property(x => x.LastNumber)
+            .HasColumnName("last_number")
             .HasColumnType("bigint")
             .HasDefaultValue(0L)
             .ValueGeneratedNever()
-            .IsRequired();
-        builder.Property(x => x.CreatedAtUtc)
-            .HasColumnName("created_at_utc")
-            .HasColumnType("timestamptz")
-            .IsRequired();
-        builder.Property(x => x.UpdatedAtUtc)
-            .HasColumnName("updated_at_utc")
-            .HasColumnType("timestamptz")
             .IsRequired();
 
         builder.HasOne(x => x.Branch)

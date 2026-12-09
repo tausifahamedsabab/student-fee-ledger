@@ -8,16 +8,8 @@ namespace Ledger.UnitTests.Application;
 
 public class BranchServiceTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
-    private sealed class FakeClock : IClock
-    {
-        public DateTimeOffset UtcNow => Now;
-    }
-
     private sealed class FakeUnitOfWork : IUnitOfWork
     {
-        public bool InsideTransaction { get; private set; }
         public int SaveChangesCallCount { get; private set; }
         public bool TransactionCommitted { get; private set; }
 
@@ -31,17 +23,9 @@ public class BranchServiceTests
             Func<CancellationToken, Task<T>> action,
             CancellationToken cancellationToken = default)
         {
-            InsideTransaction = true;
-            try
-            {
-                var result = await action(cancellationToken);
-                TransactionCommitted = true;
-                return result;
-            }
-            finally
-            {
-                InsideTransaction = false;
-            }
+            var result = await action(cancellationToken);
+            TransactionCommitted = true;
+            return result;
         }
     }
 
@@ -59,7 +43,7 @@ public class BranchServiceTests
         }
 
         public Task<(IReadOnlyList<Branch> Items, int TotalCount)> ListAsync(
-            bool activeOnly, int skip, int take, CancellationToken cancellationToken = default)
+            int skip, int take, CancellationToken cancellationToken = default)
             => Task.FromResult<(IReadOnlyList<Branch>, int)>((
                 Branches.Values.ToList(), Branches.Count));
     }
@@ -84,9 +68,9 @@ public class BranchServiceTests
         var uow = new FakeUnitOfWork();
         var branches = new FakeBranchRepository();
         var counters = new FakeCounterRepository();
-        var service = new BranchService(branches, counters, uow, new FakeClock());
+        var service = new BranchService(branches, counters, uow);
 
-        var branch = await service.CreateAsync(new CreateBranchRequest(" Dhaka Main ", "dhk", "Road 1"));
+        var branch = await service.CreateAsync(new CreateBranchRequest(" Dhaka Main ", "dhk"));
 
         Assert.Equal("Dhaka Main", branch.Name);
         Assert.Equal("DHK", branch.Code);
@@ -94,15 +78,25 @@ public class BranchServiceTests
         Assert.Equal(1, uow.SaveChangesCallCount);
         Assert.Single(counters.Counters);
         Assert.Equal(branch.Id, counters.Counters[0].BranchId);
-        Assert.Equal(0L, counters.Counters[0].LastReceiptNumber);
+        Assert.Equal(0L, counters.Counters[0].LastNumber);
         Assert.Contains(branch.Id, branches.Branches.Keys);
+    }
+
+    [Fact]
+    public async Task Create_BranchCodeNotExactlyThreeCharacters_IsRejected()
+    {
+        var service = new BranchService(
+            new FakeBranchRepository(), new FakeCounterRepository(), new FakeUnitOfWork());
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.CreateAsync(new CreateBranchRequest("Dhaka", "DHKA")));
     }
 
     [Fact]
     public async Task Get_MissingBranch_ThrowsNotFound()
     {
         var service = new BranchService(
-            new FakeBranchRepository(), new FakeCounterRepository(), new FakeUnitOfWork(), new FakeClock());
+            new FakeBranchRepository(), new FakeCounterRepository(), new FakeUnitOfWork());
 
         await Assert.ThrowsAsync<NotFoundException>(
             () => service.GetAsync(Guid.NewGuid()));

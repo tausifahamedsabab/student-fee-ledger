@@ -1,13 +1,15 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Eye, Search, Users } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { searchStudents } from '../api/services';
+import { getPrograms, searchStudents } from '../api/services';
 import type { PagedResponse, Student } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { PageContainer } from '../components/PageContainer';
 import { StatCard } from '../components/StatCard';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
+import { formatDhakaDate } from '../utils/dhakaTime';
+import { formatTaka } from '../utils/money';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
@@ -19,6 +21,16 @@ export function Students() {
   const [appliedSearch, setAppliedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
+
+  const fetchPrograms = useCallback(async () => {
+    return (await getPrograms({ pageSize: 100 })).items;
+  }, []);
+  const { data: programsData } = useAsyncData(fetchPrograms);
+  const programById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const program of programsData ?? []) map.set(program.id, program.name);
+    return map;
+  }, [programsData]);
 
   const fetchStudents = useCallback(async (): Promise<PagedResponse<Student>> => {
     return searchStudents({
@@ -50,42 +62,33 @@ export function Students() {
 
   const columns: DataTableColumn<Student>[] = [
     {
-      key: 'code',
-      header: 'Student Code',
-      render: (student) => (
-        <span className="font-mono text-[13px] text-slate-700">{student.studentCode ?? '—'}</span>
-      ),
-    },
-    {
       key: 'student',
       header: 'Student',
       render: (student) => (
-        <span className="font-medium text-slate-900">{student.fullName}</span>
+        <span>
+          <span className="block font-medium text-slate-900">{student.name}</span>
+          <span className="block text-xs text-slate-500">{student.mobile}</span>
+        </span>
       ),
     },
     {
-      key: 'phone',
-      header: 'Phone',
-      render: (student) => student.phone ?? '—',
+      key: 'program',
+      header: 'Program',
+      render: (student) => programById.get(student.programId) ?? '—',
     },
     {
-      key: 'email',
-      header: 'Email',
-      render: (student) => student.email ?? '—',
-    },
-    {
-      key: 'status',
-      header: 'Status',
+      key: 'payable',
+      header: 'Total Payable',
+      align: 'right',
       render: (student) => (
-        <span
-          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
-            student.isActive
-              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-              : 'bg-slate-100 text-slate-500 ring-slate-200'
-          }`}
-        >
-          {student.isActive ? 'Active' : 'Inactive'}
-        </span>
+        <span className="font-semibold text-slate-900">{formatTaka(student.totalPayable)}</span>
+      ),
+    },
+    {
+      key: 'created',
+      header: 'Admitted',
+      render: (student) => (
+        <span className="text-slate-500">{formatDhakaDate(student.createdAtUtc)}</span>
       ),
     },
     {
@@ -143,14 +146,14 @@ export function Students() {
             aria-hidden="true"
           />
           <label htmlFor="student-search" className="sr-only">
-            Search students by name, code or phone
+            Search students by name or mobile
           </label>
           <input
             id="student-search"
             type="search"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search by name, student code or phone…"
+            placeholder="Search by name or mobile…"
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
           />
         </div>

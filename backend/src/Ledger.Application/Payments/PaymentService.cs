@@ -4,149 +4,153 @@ using Ledger.Application.Persistence;
 using Ledger.Application.Persistence.Repositories;
 using Ledger.Domain.Common;
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 
 namespace Ledger.Application.Payments;
 
 /// <summary>
-/// Records payments and reversals. A payment is inserted in the same
-/// database transaction that allocates its gapless receipt number, so a
-/// failure anywhere rolls both back. Payments are never updated or
+/// Records payments and reversals under PostgreSQL concurrency control:
+/// the student row is locked (SELECT … FOR UPDATE) before the due amount
+/// is validated, the receipt counter increment and the payment insert
+/// share one transaction, and idempotency keys make retries safe. Redis
+/// is never involved in financial locking. Payments are never updated or
 /// deleted — corrections are reversals.
+///
+/// Concurrency note: two *concurrent* submissions with the same
+/// idempotency key cannot both pass the pre-check; the unique index is
+/// the backstop, so the loser surfaces as 409. Sequential retries (the
+/// normal client-retry case) replay the original payment with 200.
 /// </summary>
 public sealed class PaymentService : IPaymentService
 {
-    private readonly IEnrollmentRepository _enrollments;
+    private readonly IStudentRepository _students;
+    private readonly IBranchRepository _branches;
     private readonly IPaymentRepository _payments;
     private readonly IReceiptNumberAllocator _receiptNumbers;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClock _clock;
 
     public PaymentService(
-        IEnrollmentRepository enrollments,
+        IStudentRepository students,
+        IBranchRepository branches,
         IPaymentRepository payments,
         IReceiptNumberAllocator receiptNumbers,
         IUnitOfWork unitOfWork,
         IClock clock)
     {
-        _enrollments = enrollments ?? throw new ArgumentNullException(nameof(enrollments));
+        _students = students ?? throw new ArgumentNullException(nameof(students));
+        _branches = branches ?? throw new ArgumentNullException(nameof(branches));
         _payments = payments ?? throw new ArgumentNullException(nameof(payments));
         _receiptNumbers = receiptNumbers ?? throw new ArgumentNullException(nameof(receiptNumbers));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
-    public Task<Payment> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default)
+    public Task<RecordPaymentResult> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-
-        // Validate cheap invariants before opening a transaction or
-        // touching the receipt counter.
-        if (request.EnrollmentId == Guid.Empty)
-        {
-            throw new ArgumentException("EnrollmentId is required.", nameof(request));
-        }
-
-        if (request.BranchId == Guid.Empty)
-        {
-            throw new ArgumentException("BranchId is required.", nameof(request));
-        }
-
-        if (request.Amount <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(request.Amount), request.Amount, "Amount must be greater than zero.");
-        }
-
-        if (!Enum.IsDefined(request.Method))
-        {
-            throw new ArgumentOutOfRangeException(nameof(request.Method), request.Method, "Unknown payment method.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.ReceivedBy))
-        {
-            throw new ArgumentException("ReceivedBy is required.", nameof(request));
-        }
-
-        if (request.PaidAtUtc.HasValue && request.PaidAtUtc.Value.Offset != TimeSpan.Zero)
-        {
-            throw new ArgumentException("PaidAtUtc must be in UTC (offset zero).", nameof(request));
-        }
+        ValidateRecordRequest(request);
 
         return _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var enrollment = await _enrollments.GetByIdAsync(request.EnrollmentId, ct)
-                ?? throw new NotFoundException("Enrollment", request.EnrollmentId);
-
-            if (enrollment.BranchId != request.BranchId)
+            // Idempotent replay: same key + same payload returns the original.
+            var existing = await _payments.GetByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+            if (existing is not null)
             {
-                throw new DomainException("The enrollment does not belong to the specified branch.");
+                EnsureSamePaymentPayload(existing, request);
+                return new RecordPaymentResult(existing, IsNew: false);
             }
 
-            if (enrollment.Status != EnrollmentStatus.Active)
+            // Lock the student row first: concurrent payments for the same
+            // student serialize here, so the due check below cannot race.
+            var student = await _students.LockByIdAsync(request.StudentId, ct)
+                ?? throw new NotFoundException("Student", request.StudentId);
+
+            if (student.BranchId != request.BranchId)
             {
-                throw new DomainException("Payments cannot be recorded against a cancelled enrollment.");
+                throw new DomainException("The student does not belong to the specified branch.");
             }
 
-            var paidAtUtc = request.PaidAtUtc ?? _clock.UtcNow;
+            var branch = await _branches.GetByIdAsync(request.BranchId, ct)
+                ?? throw new NotFoundException("Branch", request.BranchId);
+
+            var netPaid = await _payments.GetNetPaidAmountByStudentAsync(student.Id, ct);
+            var due = student.GetDueAmount(netPaid);
+            if (request.Amount > due)
+            {
+                throw new DomainException(
+                    $"Payment amount {request.Amount} exceeds the outstanding due {due} for this student.");
+            }
+
             var now = _clock.UtcNow;
 
             // Counter increment + payment insert share this transaction:
-            // if the insert (or SaveChanges) fails, the increment rolls
-            // back too and the receipt numbering stays gapless.
-            var receiptNumber = await _receiptNumbers.AllocateNextAsync(request.BranchId, ct);
+            // if the insert fails, the increment rolls back too (gapless).
+            var sequence = await _receiptNumbers.AllocateNextAsync(request.BranchId, ct);
+            var receiptNo = Payment.FormatReceiptNo(branch.Code, sequence);
 
             var payment = new Payment(
                 Guid.NewGuid(),
-                request.BranchId,
-                request.EnrollmentId,
-                receiptNumber,
+                student.Id,
+                branch.Id,
+                receiptNo,
                 request.Amount,
-                request.Method,
-                paidAtUtc,
-                request.ReceivedBy,
-                request.Notes,
+                request.ReceivedAtUtc ?? now,
+                request.IdempotencyKey,
                 now);
 
             await _payments.AddAsync(payment, ct);
             await _unitOfWork.SaveChangesAsync(ct);
-            return payment;
+            return new RecordPaymentResult(payment, IsNew: true);
         }, cancellationToken);
     }
 
-    public Task<PaymentReversal> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default)
+    public Task<ReversePaymentResult> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         if (request.PaymentId == Guid.Empty)
         {
-            throw new ArgumentException("PaymentId is required.", nameof(request));
+            throw ValidationException.Single("paymentId", "PaymentId is required.");
         }
 
         if (string.IsNullOrWhiteSpace(request.Reason))
         {
-            throw new ArgumentException("Reason is required.", nameof(request));
+            throw ValidationException.Single("reason", "Reason is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.ReversedBy))
+        if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
         {
-            throw new ArgumentException("ReversedBy is required.", nameof(request));
+            throw ValidationException.Single("idempotencyKey", "IdempotencyKey is required.");
         }
 
         return _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+            if (existing is not null)
+            {
+                if (existing.PaymentId != request.PaymentId)
+                {
+                    throw new ConflictException("Idempotency key was already used for a different reversal.");
+                }
+
+                return new ReversePaymentResult(existing, IsNew: false);
+            }
+
             var payment = await _payments.GetByIdAsync(request.PaymentId, ct)
                 ?? throw new NotFoundException("Payment", request.PaymentId);
 
-            // Full reversal only; CreateForPayment also guards against repeat reversal.
+            // Full reversal only; CreateForPayment also guards repeat reversal.
+            // Concurrent duplicates are arbitrated by the unique indexes
+            // (payment_id and idempotency_key), surfacing as 409.
             var reversal = PaymentReversal.CreateForPayment(
                 payment,
                 request.Reason,
-                request.ReversedBy,
+                request.IdempotencyKey,
                 _clock.UtcNow);
 
             await _payments.AddReversalAsync(reversal, ct);
             await _unitOfWork.SaveChangesAsync(ct);
-            return reversal;
+            return new ReversePaymentResult(reversal, IsNew: true);
         }, cancellationToken);
     }
 
@@ -161,20 +165,66 @@ public sealed class PaymentService : IPaymentService
             ?? throw new NotFoundException("Payment", id);
     }
 
-    public async Task<IReadOnlyList<Payment>> ListByEnrollmentAsync(
-        Guid enrollmentId,
+    public async Task<IReadOnlyList<Payment>> ListByStudentAsync(
+        Guid studentId,
         CancellationToken cancellationToken = default)
     {
-        if (enrollmentId == Guid.Empty)
+        if (studentId == Guid.Empty)
         {
-            throw ValidationException.Single("enrollmentId", "A non-empty enrollment id is required.");
+            throw ValidationException.Single("studentId", "A non-empty student id is required.");
         }
 
-        if (await _enrollments.GetByIdAsync(enrollmentId, cancellationToken) is null)
+        if (await _students.GetByIdAsync(studentId, cancellationToken) is null)
         {
-            throw new NotFoundException("Enrollment", enrollmentId);
+            throw new NotFoundException("Student", studentId);
         }
 
-        return await _payments.ListByEnrollmentAsync(enrollmentId, cancellationToken);
+        return await _payments.ListByStudentAsync(studentId, cancellationToken);
+    }
+
+    private static void ValidateRecordRequest(RecordPaymentRequest request)
+    {
+        var errors = new Dictionary<string, string[]>();
+
+        if (request.StudentId == Guid.Empty)
+        {
+            errors["studentId"] = ["StudentId is required."];
+        }
+
+        if (request.BranchId == Guid.Empty)
+        {
+            errors["branchId"] = ["BranchId is required."];
+        }
+
+        if (request.Amount <= 0)
+        {
+            errors["amount"] = ["Amount must be greater than zero."];
+        }
+
+        if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
+        {
+            errors["idempotencyKey"] = ["IdempotencyKey is required."];
+        }
+
+        if (request.ReceivedAtUtc.HasValue && request.ReceivedAtUtc.Value.Offset != TimeSpan.Zero)
+        {
+            errors["receivedAtUtc"] = ["ReceivedAtUtc must be in UTC (offset zero)."];
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+    }
+
+    private static void EnsureSamePaymentPayload(Payment existing, RecordPaymentRequest request)
+    {
+        if (existing.StudentId != request.StudentId
+            || existing.BranchId != request.BranchId
+            || existing.Amount != request.Amount)
+        {
+            throw new ConflictException(
+                "Idempotency key was already used with a different payment payload.");
+        }
     }
 }

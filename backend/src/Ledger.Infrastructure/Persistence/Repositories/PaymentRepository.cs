@@ -18,6 +18,15 @@ public sealed class PaymentRepository : IPaymentRepository
             .Include(x => x.Reversal)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
+    public async Task<Payment?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+        => await _context.Payments
+            .Include(x => x.Reversal)
+            .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, cancellationToken);
+
+    public async Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+        => await _context.PaymentReversals
+            .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, cancellationToken);
+
     public async Task AddAsync(Payment payment, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(payment);
@@ -30,37 +39,40 @@ public sealed class PaymentRepository : IPaymentRepository
         await _context.PaymentReversals.AddAsync(reversal, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<Payment>> ListByEnrollmentAsync(Guid enrollmentId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
         => await _context.Payments
             .AsNoTracking()
             .Include(x => x.Reversal)
-            .Where(x => x.EnrollmentId == enrollmentId)
-            .OrderByDescending(x => x.PaidAtUtc)
-            .ThenByDescending(x => x.ReceiptNumber)
+            .Where(x => x.StudentId == studentId)
+            .OrderByDescending(x => x.ReceivedAtUtc)
+            .ThenByDescending(x => x.ReceiptNo)
             .ToListAsync(cancellationToken);
 
-    public async Task<long> GetNetPaidAmountAsync(Guid enrollmentId, CancellationToken cancellationToken = default)
+    public async Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
     {
         var amounts = await _context.Payments
             .AsNoTracking()
-            .Where(p => p.EnrollmentId == enrollmentId)
+            .Where(p => p.StudentId == studentId)
             .Select(p => new
             {
                 p.Amount,
-                ReversalAmount = p.Reversal != null ? p.Reversal.Amount : 0L,
+                IsReversed = p.Reversal != null,
             })
             .ToListAsync(cancellationToken);
 
         long netPaid = 0;
         foreach (var row in amounts)
         {
-            netPaid = checked(netPaid + row.Amount - row.ReversalAmount);
+            if (!row.IsReversed)
+            {
+                netPaid = checked(netPaid + row.Amount);
+            }
         }
 
         return netPaid;
     }
 
-    public async Task<IReadOnlyList<Payment>> GetByBranchAndPaidAtUtcRangeAsync(
+    public async Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(
         Guid branchId,
         DateTimeOffset fromUtcInclusive,
         DateTimeOffset toUtcExclusive,
@@ -69,9 +81,9 @@ public sealed class PaymentRepository : IPaymentRepository
             .AsNoTracking()
             .Include(x => x.Reversal)
             .Where(x => x.BranchId == branchId
-                && x.PaidAtUtc >= fromUtcInclusive
-                && x.PaidAtUtc < toUtcExclusive)
-            .OrderBy(x => x.PaidAtUtc)
-            .ThenBy(x => x.ReceiptNumber)
+                && x.ReceivedAtUtc >= fromUtcInclusive
+                && x.ReceivedAtUtc < toUtcExclusive)
+            .OrderBy(x => x.ReceivedAtUtc)
+            .ThenBy(x => x.ReceiptNo)
             .ToListAsync(cancellationToken);
 }

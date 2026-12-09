@@ -23,28 +23,22 @@ public sealed class CourseRepository : ICourseRepository
     }
 
     public async Task<(IReadOnlyList<Course> Items, int TotalCount)> ListAsync(
-        Guid? branchId,
-        bool? activeOnly,
+        Guid? programId,
         int skip,
         int take,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Courses.AsNoTracking().AsQueryable();
 
-        if (branchId.HasValue)
+        if (programId.HasValue)
         {
-            query = query.Where(c => c.BranchId == branchId.Value);
-        }
-
-        if (activeOnly.HasValue)
-        {
-            query = query.Where(c => c.IsActive == activeOnly.Value);
+            query = query.Where(c => c.ProgramId == programId.Value);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
-            .OrderBy(c => c.Code)
-            .ThenBy(c => c.Name)
+            .OrderBy(c => c.Name)
+            .ThenBy(c => c.Id)
             .Skip(skip)
             .Take(take)
             .ToListAsync(cancellationToken);

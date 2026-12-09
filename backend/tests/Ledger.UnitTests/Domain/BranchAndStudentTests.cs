@@ -1,3 +1,4 @@
+using Ledger.Domain.Common;
 using Ledger.Domain.Entities;
 
 namespace Ledger.UnitTests.Domain;
@@ -5,18 +6,14 @@ namespace Ledger.UnitTests.Domain;
 public class BranchAndStudentTests
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly DateTimeOffset DhakaTime = new(2026, 1, 1, 6, 0, 0, TimeSpan.FromHours(6));
 
     [Fact]
-    public void Branch_Create_TrimsNameAndUppercasesCode()
+    public void Branch_Create_TrimsAndUppercasesCode()
     {
-        var branch = Branch.Create("  Dhaka Main  ", " dhk-1 ", Now);
+        var branch = Branch.Create("  Dhaka Main  ", " dhk ");
 
         Assert.Equal("Dhaka Main", branch.Name);
-        Assert.Equal("DHK-1", branch.Code);
-        Assert.True(branch.IsActive);
-        Assert.Equal(Now, branch.CreatedAtUtc);
-        Assert.Equal(Now, branch.UpdatedAtUtc);
+        Assert.Equal("DHK", branch.Code);
     }
 
     [Theory]
@@ -25,65 +22,106 @@ public class BranchAndStudentTests
     [InlineData(null)]
     public void Branch_Create_RequiresName(string? name)
     {
-        Assert.Throws<ArgumentException>(() => Branch.Create(name!, "DHK", Now));
+        Assert.Throws<ArgumentException>(() => Branch.Create(name!, "DHK"));
+    }
+
+    [Theory]
+    [InlineData("D")]
+    [InlineData("DH")]
+    [InlineData("DHKA")]
+    [InlineData("DHKX")]
+    public void Branch_Create_RequiresExactlyThreeCharacterCode(string code)
+    {
+        Assert.Throws<ArgumentException>(() => Branch.Create("Dhaka", code));
     }
 
     [Fact]
     public void Branch_Create_RequiresNonEmptyId()
     {
-        Assert.Throws<ArgumentException>(() => new Branch(Guid.Empty, "Dhaka", "DHK", Now));
+        Assert.Throws<ArgumentException>(() => new Branch(Guid.Empty, "Dhaka", "DHK"));
     }
 
     [Fact]
-    public void Branch_Create_RejectsNonUtcTimestamp()
-    {
-        Assert.Throws<ArgumentException>(() => Branch.Create("Dhaka", "DHK", DhakaTime));
-    }
-
-    [Fact]
-    public void Branch_Deactivate_And_Activate_UpdateTimestamp()
-    {
-        var branch = Branch.Create("Dhaka", "DHK", Now);
-        var later = Now.AddDays(1);
-
-        branch.Deactivate(later);
-        Assert.False(branch.IsActive);
-        Assert.Equal(later, branch.UpdatedAtUtc);
-
-        var evenLater = later.AddDays(1);
-        branch.Activate(evenLater);
-        Assert.True(branch.IsActive);
-        Assert.Equal(evenLater, branch.UpdatedAtUtc);
-    }
-
-    [Fact]
-    public void Student_Create_RequiresBranchAndName()
-    {
-        Assert.Throws<ArgumentException>(() => Student.Create(Guid.Empty, "Ayesha", Now));
-        Assert.Throws<ArgumentException>(
-            () => Student.Create(Guid.NewGuid(), "  ", Now));
-    }
-
-    [Fact]
-    public void Student_Create_RejectsEmailWithoutAtSign()
-    {
-        Assert.Throws<ArgumentException>(
-            () => Student.Create(Guid.NewGuid(), "Ayesha", Now, email: "not-an-email"));
-    }
-
-    [Fact]
-    public void Student_Create_StoresOptionalFieldsAndTrims()
+    public void Student_Admit_ComputesPerCourseSnapshotsAndTotals()
     {
         var branchId = Guid.NewGuid();
-        var student = Student.Create(
-            branchId, " Ayesha Rahman ", Now,
-            studentCode: " S-001 ", phone: " +8801700000000 ", email: " ayesha@example.com ");
+        var programId = Guid.NewGuid();
+        var c1 = Course.Create(programId, "Mathematics", 1000L);
+        var c2 = Course.Create(programId, "Science", 250L);
 
-        Assert.Equal(branchId, student.BranchId);
-        Assert.Equal("Ayesha Rahman", student.FullName);
-        Assert.Equal("S-001", student.StudentCode);
-        Assert.Equal("+8801700000000", student.Phone);
-        Assert.Equal("ayesha@example.com", student.Email);
-        Assert.True(student.IsActive);
+        var student = Student.Admit(branchId, programId, " Ayesha Rahman ", " 01712345678 ", 5m, [c1, c2], Now);
+
+        Assert.Equal("Ayesha Rahman", student.Name);
+        Assert.Equal("01712345678", student.Mobile);
+        Assert.Equal(1250L, student.TotalFee);
+        // Per line: 1000*5%=50, 250*5%=12.5->13 (AwayFromZero). Totals: discount 63.
+        Assert.Equal(63L, student.TotalDiscount);
+        Assert.Equal(1187L, student.TotalPayable);
+        Assert.Equal(2, student.StudentCourses.Count);
+        Assert.Contains(student.StudentCourses, c => c.CourseId == c1.Id && c.CourseName == "Mathematics" && c.FeeAmount == 1000L && c.DiscountAmount == 50L && c.PayableAmount == 950L);
+        Assert.Contains(student.StudentCourses, c => c.CourseId == c2.Id && c.DiscountAmount == 13L && c.PayableAmount == 237L);
+
+        // Snapshot: later course fee/name changes never affect the student.
+        c1.ChangeFee(9999L);
+        c1.Rename("Advanced Mathematics");
+        var line = student.StudentCourses.Single(c => c.CourseId == c1.Id);
+        Assert.Equal(1000L, line.FeeAmount);
+        Assert.Equal("Mathematics", line.CourseName);
+        Assert.Equal(1250L, student.TotalFee);
+    }
+
+    [Fact]
+    public void Student_Admit_RejectsEmptyDuplicateAndForeignProgramCourses()
+    {
+        var programId = Guid.NewGuid();
+        var course = Course.Create(programId, "Math", 1000L);
+        var foreign = Course.Create(Guid.NewGuid(), "Other", 1000L);
+
+        Assert.Throws<DomainException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "Ayesha", "0171", 0m, [], Now));
+        Assert.Throws<DomainException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "Ayesha", "0171", 0m, [course, course], Now));
+        Assert.Throws<DomainException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "Ayesha", "0171", 0m, [foreign], Now));
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("100.01")]
+    public void Student_Admit_RejectsDiscountOutsideZeroTo100(string discountPercent)
+    {
+        var programId = Guid.NewGuid();
+        var course = Course.Create(programId, "Math", 1000L);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "Ayesha", "0171", decimal.Parse(discountPercent), [course], Now));
+    }
+
+    [Fact]
+    public void Student_Admit_RequiresMobileAndName()
+    {
+        var programId = Guid.NewGuid();
+        var course = Course.Create(programId, "Math", 1000L);
+
+        Assert.Throws<ArgumentException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "  ", "0171", 0m, [course], Now));
+        Assert.Throws<ArgumentException>(() => Student.Admit(
+            Guid.NewGuid(), programId, "Ayesha", "  ", 0m, [course], Now));
+    }
+
+    [Fact]
+    public void Student_GetDueAmount_UsesStoredPayableMinusNetPaid()
+    {
+        var programId = Guid.NewGuid();
+        var course = Course.Create(programId, "Math", 1000L);
+        var student = Student.Admit(Guid.NewGuid(), programId, "Karim", "0171", 10m, [course], Now);
+
+        Assert.Equal(900L, student.TotalPayable);
+        Assert.Equal(900L, student.GetDueAmount(0L));
+        Assert.Equal(400L, student.GetDueAmount(500L));
+        Assert.Equal(0L, student.GetDueAmount(900L));
+        // Overpayment becomes a credit (negative due), never stored.
+        Assert.Equal(-100L, student.GetDueAmount(1000L));
+        Assert.Throws<ArgumentOutOfRangeException>(() => student.GetDueAmount(-1L));
     }
 }

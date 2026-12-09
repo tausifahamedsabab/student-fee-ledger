@@ -16,19 +16,18 @@ public sealed class BranchesController(IBranchService branches) : ControllerBase
         CancellationToken cancellationToken)
     {
         var branch = await branches.CreateAsync(
-            new CreateBranchAppRequest(request.Name, request.Code, request.Address),
+            new CreateBranchAppRequest(request.Name, request.Code),
             cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id = branch.Id }, BranchResponse.From(branch));
     }
 
     [HttpGet]
     public async Task<ActionResult<PagedResponse<BranchResponse>>> List(
-        [FromQuery] bool activeOnly = false,
         [FromQuery] int? page = null,
         [FromQuery] int? pageSize = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await branches.ListAsync(activeOnly, page, pageSize, cancellationToken);
+        var result = await branches.ListAsync(page, pageSize, cancellationToken);
         return Ok(PagedResponse<BranchResponse>.From(result, BranchResponse.From));
     }
 

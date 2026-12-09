@@ -4,21 +4,19 @@ namespace Ledger.Application.Admissions;
 
 public sealed record AdmitStudentRequest(
     Guid BranchId,
-    string FullName,
+    Guid ProgramId,
+    string Name,
+    string Mobile,
     IReadOnlyList<Guid> CourseIds,
-    decimal DiscountPercent = 0m,
-    string? StudentCode = null,
-    string? Phone = null,
-    string? Email = null,
-    DateTimeOffset? EnrolledAtUtc = null);
+    decimal DiscountPercent = 0m);
 
-public sealed record AdmissionResult(Student Student, Enrollment Enrollment);
+public sealed record AdmissionResult(Student Student);
 
 public interface IAdmissionService
 {
     /// <summary>
-    /// Admits a student: creates the student and their first enrollment
-    /// (snapshotting current course fees) atomically in one transaction.
+    /// Admits a student: snapshots each selected course's name/fee and
+    /// per-course discount/payable, stores student totals, all atomically.
     /// </summary>
     Task<AdmissionResult> AdmitAsync(AdmitStudentRequest request, CancellationToken cancellationToken = default);
 }

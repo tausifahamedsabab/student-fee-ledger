@@ -122,12 +122,18 @@ rewrite; API calls always go to the absolute `VITE_API_BASE_URL`.
 
 ## Database migrations
 
-Status: **one migration exists** — `20261209160326_InitialCreate` in
-`backend/src/Ledger.Infrastructure/Persistence/Migrations/` — and it matches
-the current EF model (verified with
-`dotnet ef migrations has-pending-model-changes`). The schema is therefore
-usable, but treat it as the initial baseline: always generate new migrations
-from model changes rather than editing the database by hand.
+Status: **one migration exists** — `20261209175229_InitialCreate` in
+`backend/src/Ledger.Infrastructure/Persistence/Migrations/` — implementing
+the final required schema (`branches`, `branch_receipt_counters`,
+`programs`, `courses`, `students`, `student_courses`, `payments`,
+`payment_reversals`; see `DECISIONS.md` §15) and matching the current EF
+model (verified with `dotnet ef migrations has-pending-model-changes`).
+Note: this baseline replaced an earlier pre‑production migration — if your
+local database was created with the old schema, drop and recreate it
+(`docker compose down -v` for dev data, then `up` + apply migrations);
+there is no data‑preserving upgrade path because no production database
+exists yet. Always generate new migrations from model changes rather than
+editing the database by hand.
 
 Apply migrations to the Docker PostgreSQL (its port is published on
 localhost:5432). A design-time factory

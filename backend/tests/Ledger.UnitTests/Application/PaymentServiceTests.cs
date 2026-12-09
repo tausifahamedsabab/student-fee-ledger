@@ -5,7 +5,6 @@ using Ledger.Application.Persistence;
 using Ledger.Application.Persistence.Repositories;
 using Ledger.Domain.Common;
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 
 namespace Ledger.UnitTests.Application;
 
@@ -69,32 +68,46 @@ public class PaymentServiceTests
         }
     }
 
-    private sealed class FakeEnrollmentRepository : IEnrollmentRepository
+    private sealed class FakeStudentRepository : IStudentRepository
     {
-        public Dictionary<Guid, Enrollment> Enrollments { get; } = new();
+        public Dictionary<Guid, Student> Students { get; } = new();
 
-        public Task<Enrollment?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
-            => Task.FromResult(Enrollments.TryGetValue(id, out var enrollment) ? enrollment : null);
+        public Task<Student?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+            => Task.FromResult(Students.TryGetValue(id, out var s) ? s : null);
 
-        public Task AddAsync(Enrollment enrollment, CancellationToken cancellationToken = default)
+        public Task<Student?> LockByIdAsync(Guid id, CancellationToken cancellationToken = default)
+            => GetByIdAsync(id, cancellationToken);
+
+        public Task AddAsync(Student student, CancellationToken cancellationToken = default)
         {
-            Enrollments[enrollment.Id] = enrollment;
+            Students[student.Id] = student;
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<Enrollment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<Enrollment>>(
-                Enrollments.Values.Where(e => e.StudentId == studentId).ToList());
-
-        public Task<(IReadOnlyList<Enrollment> Items, int TotalCount)> ListAsync(
-            Guid? studentId,
-            Guid? branchId,
-            Ledger.Domain.Enums.EnrollmentStatus? status,
-            int skip,
-            int take,
+        public Task<(IReadOnlyList<Student> Items, int TotalCount)> SearchAsync(
+            Guid? branchId, Guid? programId, string? searchTerm, int skip, int take,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<(IReadOnlyList<Enrollment>, int)>((
-                Enrollments.Values.ToList(), Enrollments.Count));
+            => Task.FromResult<(IReadOnlyList<Student>, int)>((
+                Students.Values.ToList(), Students.Count));
+    }
+
+    private sealed class FakeBranchRepository : IBranchRepository
+    {
+        public Dictionary<Guid, Branch> Branches { get; } = new();
+
+        public Task<Branch?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+            => Task.FromResult(Branches.TryGetValue(id, out var b) ? b : null);
+
+        public Task AddAsync(Branch branch, CancellationToken cancellationToken = default)
+        {
+            Branches[branch.Id] = branch;
+            return Task.CompletedTask;
+        }
+
+        public Task<(IReadOnlyList<Branch> Items, int TotalCount)> ListAsync(
+            int skip, int take, CancellationToken cancellationToken = default)
+            => Task.FromResult<(IReadOnlyList<Branch>, int)>((
+                Branches.Values.ToList(), Branches.Count));
     }
 
     private sealed class FakePaymentRepository : IPaymentRepository
@@ -103,7 +116,13 @@ public class PaymentServiceTests
         public List<PaymentReversal> Reversals { get; } = new();
 
         public Task<Payment?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
-            => Task.FromResult(Payments.TryGetValue(id, out var payment) ? payment : null);
+            => Task.FromResult(Payments.TryGetValue(id, out var p) ? p : null);
+
+        public Task<Payment?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+            => Task.FromResult(Payments.Values.FirstOrDefault(p => p.IdempotencyKey == idempotencyKey));
+
+        public Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+            => Task.FromResult(Reversals.FirstOrDefault(r => r.IdempotencyKey == idempotencyKey));
 
         public Task AddAsync(Payment payment, CancellationToken cancellationToken = default)
         {
@@ -117,142 +136,191 @@ public class PaymentServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<Payment>> ListByEnrollmentAsync(Guid enrollmentId, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<Payment>>(
-                Payments.Values.Where(p => p.EnrollmentId == enrollmentId).ToList());
+                Payments.Values.Where(p => p.StudentId == studentId).ToList());
 
-        public Task<long> GetNetPaidAmountAsync(Guid enrollmentId, CancellationToken cancellationToken = default)
+        public Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.Values
-                .Where(p => p.EnrollmentId == enrollmentId && !p.IsReversed)
+                .Where(p => p.StudentId == studentId && !p.IsReversed)
                 .Sum(p => p.Amount));
 
-        public Task<IReadOnlyList<Payment>> GetByBranchAndPaidAtUtcRangeAsync(
-            Guid branchId,
-            DateTimeOffset fromUtcInclusive,
-            DateTimeOffset toUtcExclusive,
+        public Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(
+            Guid branchId, DateTimeOffset fromUtcInclusive, DateTimeOffset toUtcExclusive,
             CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<Payment>>(Payments.Values
                 .Where(p => p.BranchId == branchId
-                    && p.PaidAtUtc >= fromUtcInclusive
-                    && p.PaidAtUtc < toUtcExclusive)
+                    && p.ReceivedAtUtc >= fromUtcInclusive
+                    && p.ReceivedAtUtc < toUtcExclusive)
                 .ToList());
     }
 
     private sealed class Fixture
     {
         public FakeUnitOfWork UnitOfWork { get; } = new();
-        public FakeEnrollmentRepository Enrollments { get; } = new();
+        public FakeStudentRepository Students { get; } = new();
+        public FakeBranchRepository Branches { get; } = new();
         public FakePaymentRepository Payments { get; } = new();
         public FakeReceiptNumberAllocator Allocator { get; }
         public PaymentService Service { get; }
-        public Guid BranchId { get; } = Guid.NewGuid();
-        public Guid StudentId { get; } = Guid.NewGuid();
+        public Branch Branch { get; }
 
         public Fixture()
         {
+            Branch = Branch.Create("Dhaka Main", "DHK");
+            Branches.Branches[Branch.Id] = Branch;
             Allocator = new FakeReceiptNumberAllocator(UnitOfWork);
-            Service = new PaymentService(
-                Enrollments, Payments, Allocator, UnitOfWork, new FakeClock());
+            Service = new PaymentService(Students, Branches, Payments, Allocator, UnitOfWork, new FakeClock());
         }
 
-        public Enrollment AddEnrollment(bool cancelled = false)
+        /// <summary>Student whose total payable is 9000 (10000 fee, 10% discount).</summary>
+        public Student AddStudent(long courseFee = 10000L, decimal discountPercent = 10m)
         {
-            var enrollment = Enrollment.Create(StudentId, BranchId, Now);
-            enrollment.AddCourse(Guid.NewGuid(), 10000L);
-            if (cancelled)
-            {
-                enrollment.Cancel(Now.AddDays(1));
-            }
-
-            Enrollments.Enrollments[enrollment.Id] = enrollment;
-            return enrollment;
+            var programId = Guid.NewGuid();
+            var course = Course.Create(programId, "Mathematics", courseFee);
+            var student = Student.Admit(Branch.Id, programId, "Karim", "01812345678", discountPercent, [course], Now);
+            Students.Students[student.Id] = student;
+            return student;
         }
     }
 
     [Fact]
-    public async Task RecordPayment_AllocatesReceiptInsideTransactionAndPersistsPayment()
+    public async Task RecordPayment_AllocatesFormattedReceiptInsideTransaction()
     {
         var fixture = new Fixture();
-        var enrollment = fixture.AddEnrollment();
+        var student = fixture.AddStudent();
 
-        var payment = await fixture.Service.RecordPaymentAsync(new RecordPaymentRequest(
-            enrollment.Id, fixture.BranchId, 4000L, PaymentMethod.Cash, "cashier-1"));
+        var result = await fixture.Service.RecordPaymentAsync(new RecordPaymentRequest(
+            student.Id, fixture.Branch.Id, 4000L, Guid.NewGuid().ToString()));
 
-        Assert.Equal(41L, payment.ReceiptNumber);
-        Assert.Equal(4000L, payment.Amount);
-        Assert.Equal(enrollment.Id, payment.EnrollmentId);
-        Assert.Equal(fixture.BranchId, payment.BranchId);
-        Assert.Equal(Now, payment.PaidAtUtc);
+        Assert.True(result.IsNew);
+        Assert.Equal("DHK0000041", result.Payment.ReceiptNo);
+        Assert.Equal(4000L, result.Payment.Amount);
+        Assert.Equal(student.Id, result.Payment.StudentId);
+        Assert.Equal(Now, result.Payment.ReceivedAtUtc);
         Assert.Equal(1, fixture.Allocator.CallCount);
         Assert.True(fixture.Allocator.AlwaysCalledInsideTransaction);
         Assert.True(fixture.UnitOfWork.TransactionCommitted);
-        Assert.True(fixture.Payments.Payments.ContainsKey(payment.Id));
+        Assert.Contains(result.Payment.Id, fixture.Payments.Payments.Keys);
     }
 
     [Fact]
-    public async Task RecordPayment_BranchMismatch_DoesNotAllocateReceiptNumber()
+    public async Task RecordPayment_AmountExceedingDue_IsRejectedWithoutAllocating()
     {
         var fixture = new Fixture();
-        var enrollment = fixture.AddEnrollment();
+        var student = fixture.AddStudent(); // payable 9000
 
         await Assert.ThrowsAsync<DomainException>(() => fixture.Service.RecordPaymentAsync(
-            new RecordPaymentRequest(enrollment.Id, Guid.NewGuid(), 4000L, PaymentMethod.Cash, "cashier-1")));
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 9001L, Guid.NewGuid().ToString())));
 
         Assert.Equal(0, fixture.Allocator.CallCount);
         Assert.Empty(fixture.Payments.Payments);
     }
 
     [Fact]
-    public async Task RecordPayment_CancelledEnrollment_IsRejectedWithoutAllocating()
+    public async Task RecordPayment_DueAccountsForExistingPaymentsAndReversals()
     {
         var fixture = new Fixture();
-        var enrollment = fixture.AddEnrollment(cancelled: true);
+        var student = fixture.AddStudent(); // payable 9000
+
+        var first = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000001", 8000L, Now, Guid.NewGuid().ToString());
+        var reversed = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000002", 2000L, Now, Guid.NewGuid().ToString());
+        PaymentReversal.CreateForPayment(reversed, "Mistake", Guid.NewGuid().ToString(), Now);
+        fixture.Payments.Payments[first.Id] = first;
+        fixture.Payments.Payments[reversed.Id] = reversed;
+        // Net paid = 8000, due = 1000. Paying 1001 must fail; 1000 must pass.
+        await Assert.ThrowsAsync<DomainException>(() => fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 1001L, Guid.NewGuid().ToString())));
+        Assert.Equal(0, fixture.Allocator.CallCount);
+
+        var ok = await fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 1000L, Guid.NewGuid().ToString()));
+        Assert.True(ok.IsNew);
+        Assert.Equal(1, fixture.Allocator.CallCount);
+    }
+
+    [Fact]
+    public async Task RecordPayment_BranchMismatch_DoesNotAllocate()
+    {
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
 
         await Assert.ThrowsAsync<DomainException>(() => fixture.Service.RecordPaymentAsync(
-            new RecordPaymentRequest(enrollment.Id, fixture.BranchId, 4000L, PaymentMethod.Cash, "cashier-1")));
+            new RecordPaymentRequest(student.Id, Guid.NewGuid(), 100L, Guid.NewGuid().ToString())));
 
         Assert.Equal(0, fixture.Allocator.CallCount);
         Assert.Empty(fixture.Payments.Payments);
     }
 
     [Fact]
-    public async Task RecordPayment_NonPositiveAmount_IsRejectedBeforeTransaction()
-    {
-        var fixture = new Fixture();
-        var enrollment = fixture.AddEnrollment();
-
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => fixture.Service.RecordPaymentAsync(
-            new RecordPaymentRequest(enrollment.Id, fixture.BranchId, 0L, PaymentMethod.Cash, "cashier-1")));
-
-        Assert.Equal(0, fixture.Allocator.CallCount);
-        Assert.False(fixture.UnitOfWork.TransactionCommitted);
-    }
-
-    [Fact]
-    public async Task RecordPayment_MissingEnrollment_ThrowsAndDoesNotAllocate()
+    public async Task RecordPayment_MissingStudent_ThrowsNotFoundWithoutAllocating()
     {
         var fixture = new Fixture();
 
         await Assert.ThrowsAsync<NotFoundException>(() => fixture.Service.RecordPaymentAsync(
-            new RecordPaymentRequest(Guid.NewGuid(), fixture.BranchId, 100L, PaymentMethod.Cash, "cashier-1")));
+            new RecordPaymentRequest(Guid.NewGuid(), fixture.Branch.Id, 100L, Guid.NewGuid().ToString())));
 
         Assert.Equal(0, fixture.Allocator.CallCount);
+    }
+
+    [Fact]
+    public async Task RecordPayment_MissingIdempotencyKey_IsValidationError()
+    {
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 100L, " ")));
+        Assert.Equal(0, fixture.Allocator.CallCount);
+    }
+
+    [Fact]
+    public async Task RecordPayment_IdempotentReplay_ReturnsOriginalWithoutAllocating()
+    {
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+        var key = Guid.NewGuid().ToString();
+
+        var first = await fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 1000L, key));
+        var replay = await fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 1000L, key));
+
+        Assert.True(first.IsNew);
+        Assert.False(replay.IsNew);
+        Assert.Equal(first.Payment.Id, replay.Payment.Id);
+        Assert.Equal(first.Payment.ReceiptNo, replay.Payment.ReceiptNo);
+        Assert.Equal(1, fixture.Allocator.CallCount);
+        Assert.Single(fixture.Payments.Payments);
+    }
+
+    [Fact]
+    public async Task RecordPayment_SameKeyDifferentPayload_IsConflict()
+    {
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+        var key = Guid.NewGuid().ToString();
+        await fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 1000L, key));
+
+        await Assert.ThrowsAsync<ConflictException>(() => fixture.Service.RecordPaymentAsync(
+            new RecordPaymentRequest(student.Id, fixture.Branch.Id, 2000L, key)));
     }
 
     [Fact]
     public async Task ReversePayment_CreatesFullReversalWithoutTouchingPaymentAmount()
     {
         var fixture = new Fixture();
+        var student = fixture.AddStudent();
         var payment = new Payment(
-            Guid.NewGuid(), fixture.BranchId, Guid.NewGuid(),
-            receiptNumber: 7L, amount: 6000L, PaymentMethod.Cash, Now, "cashier-1");
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000007", 6000L, Now, Guid.NewGuid().ToString());
         fixture.Payments.Payments[payment.Id] = payment;
 
-        var reversal = await fixture.Service.ReversePaymentAsync(
-            new ReversePaymentRequest(payment.Id, "Entered twice", "manager-1"));
+        var result = await fixture.Service.ReversePaymentAsync(
+            new ReversePaymentRequest(payment.Id, "Entered twice", Guid.NewGuid().ToString()));
 
-        Assert.Equal(6000L, reversal.Amount);
-        Assert.Equal(payment.Id, reversal.PaymentId);
+        Assert.True(result.IsNew);
+        Assert.Equal(payment.Id, result.Reversal.PaymentId);
         Assert.True(payment.IsReversed);
         Assert.Equal(6000L, payment.Amount); // original payment unchanged
         Assert.Single(fixture.Payments.Reversals);
@@ -262,17 +330,37 @@ public class PaymentServiceTests
     public async Task ReversePayment_SecondReversal_IsRejected()
     {
         var fixture = new Fixture();
+        var student = fixture.AddStudent();
         var payment = new Payment(
-            Guid.NewGuid(), fixture.BranchId, Guid.NewGuid(),
-            receiptNumber: 8L, amount: 6000L, PaymentMethod.Cash, Now, "cashier-1");
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000008", 6000L, Now, Guid.NewGuid().ToString());
         fixture.Payments.Payments[payment.Id] = payment;
 
         await fixture.Service.ReversePaymentAsync(
-            new ReversePaymentRequest(payment.Id, "First reversal", "manager-1"));
-
+            new ReversePaymentRequest(payment.Id, "First reversal", Guid.NewGuid().ToString()));
         await Assert.ThrowsAsync<DomainException>(() => fixture.Service.ReversePaymentAsync(
-            new ReversePaymentRequest(payment.Id, "Second reversal attempt", "manager-1")));
+            new ReversePaymentRequest(payment.Id, "Second reversal attempt", Guid.NewGuid().ToString())));
 
+        Assert.Single(fixture.Payments.Reversals);
+    }
+
+    [Fact]
+    public async Task ReversePayment_IdempotentReplay_ReturnsOriginalReversal()
+    {
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+        var payment = new Payment(
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "DHK0000009", 6000L, Now, Guid.NewGuid().ToString());
+        fixture.Payments.Payments[payment.Id] = payment;
+        var key = Guid.NewGuid().ToString();
+
+        var first = await fixture.Service.ReversePaymentAsync(
+            new ReversePaymentRequest(payment.Id, "Mistake", key));
+        var replay = await fixture.Service.ReversePaymentAsync(
+            new ReversePaymentRequest(payment.Id, "Mistake", key));
+
+        Assert.True(first.IsNew);
+        Assert.False(replay.IsNew);
+        Assert.Equal(first.Reversal.Id, replay.Reversal.Id);
         Assert.Single(fixture.Payments.Reversals);
     }
 }

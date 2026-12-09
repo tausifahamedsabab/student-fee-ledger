@@ -45,6 +45,16 @@ This file records what the AI did, how it was verified, and its limits.
    running the production Compose stack with a fresh database
    (auto‑migration, health, CORS allow/deny all observed live) — no
    cloud deployment was performed or automated.
+8. **Required‑schema alignment** — the final mandated database design
+   (programs/student_courses snapshots replacing enrollments,
+   `CHAR(3)` branch codes, `CHAR(10)` receipt numbers, idempotency keys,
+   lock‑protected due validation) was implemented across Domain,
+   Application, EF configurations/migration, REST API and frontend,
+   with the pre‑production migration baseline replaced after confirming
+   dev databases held only generated test data. Verified with 89 unit
+   tests, 18 live‑PostgreSQL integration tests (concurrent payments,
+   idempotent replays, duplicate reversals, due limits), and curl
+   workflows on both dev and production Compose stacks.
 
 ## How the work was verified
 

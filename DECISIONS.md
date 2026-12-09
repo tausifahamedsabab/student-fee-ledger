@@ -113,3 +113,31 @@ List responses use the envelope
     keeps PostgreSQL/Redis unpublished/internal, API port only). CI
     (GitHub Actions) builds/tests both and validates Compose + the API
     image, but never deploys.
+15. **Required-schema alignment (supersedes the enrollment model):** the
+    final required schema replaced `enrollments`/`enrollment_courses`
+    with `programs` + `student_courses` and reshaped every table
+    (`branches.code CHAR(3)`, `branch_receipt_counters.last_number`,
+    `students` with stored snapshot totals and `NUMERIC(5,2)` discount,
+    `payments.receipt_no CHAR(10)` + `idempotency_key`, reversals with
+    `idempotency_key` and no stored amount). Consequences:
+    - Per-course snapshots: each `student_courses` line freezes
+      name/fee/discount/payable at admission; the discount is rounded
+      **per line** (AwayFromZero), and student totals are the line sums.
+    - Receipt numbers are `<BRANCH3><7-digit sequence>` (e.g.
+      `DHK0000041`), globally unique as `CHAR(10)`; the per-branch
+      counter (gapless, transactional) still allocates the sequence.
+    - Payments have no method/received-by columns in the required
+      schema — payment method tracking and the daily by-method breakdown
+      were removed from API and UI.
+    - Due is calculated, never stored: `total_payable − SUM(non-reversed
+      payments)`, validated inside the payment transaction under a
+      student-row lock (`SELECT … FOR UPDATE`), before allocating a
+      receipt number.
+    - Idempotency: sequential replays of a payment/reversal key return
+      the original record (200) without burning a receipt number;
+      concurrent duplicates are arbitrated by the unique indexes (loser
+      409). Same key with a different payload is a 409 conflict.
+    - Migration: the pre-production `InitialCreate` was replaced by a
+      fresh baseline for the new schema after confirming the dev/test
+      databases contained only generated test data (they were dropped
+      and recreated; no deployed databases exist).

@@ -1,69 +1,58 @@
 using System.ComponentModel.DataAnnotations;
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 
 namespace Ledger.Api.Contracts;
 
 public sealed record CreatePaymentRequest(
-    [Required] Guid EnrollmentId,
+    [Required] Guid StudentId,
     [Required] Guid BranchId,
-    // Whole Taka (long), enforced > 0 by the application/domain layer.
+    // Whole Taka (long), enforced > 0 and <= outstanding due by the service.
     long Amount,
-    [Required] PaymentMethod Method,
-    [Required, MaxLength(200)] string ReceivedBy,
-    [MaxLength(1000)] string? Notes = null,
-    DateTimeOffset? PaidAtUtc = null);
+    [Required, MaxLength(100)] string IdempotencyKey,
+    DateTimeOffset? ReceivedAtUtc = null);
 
 public sealed record CreateReversalRequest(
     [Required, MaxLength(1000)] string Reason,
-    [Required, MaxLength(200)] string ReversedBy);
+    [Required, MaxLength(100)] string IdempotencyKey);
 
 public sealed record PaymentReversalResponse(
     Guid Id,
     Guid PaymentId,
-    long Amount,
     string Reason,
-    string ReversedBy,
     DateTimeOffset ReversedAtUtc,
-    DateTimeOffset CreatedAtUtc)
+    string IdempotencyKey)
 {
     public static PaymentReversalResponse From(PaymentReversal reversal)
         => new(
             reversal.Id,
             reversal.PaymentId,
-            reversal.Amount,
             reversal.Reason,
-            reversal.ReversedBy,
             reversal.ReversedAtUtc,
-            reversal.CreatedAtUtc);
+            reversal.IdempotencyKey);
 }
 
 public sealed record PaymentResponse(
     Guid Id,
+    Guid StudentId,
     Guid BranchId,
-    Guid EnrollmentId,
-    long ReceiptNumber,
+    string ReceiptNo,
     long Amount,
-    PaymentMethod Method,
-    DateTimeOffset PaidAtUtc,
-    string ReceivedBy,
-    string? Notes,
+    DateTimeOffset ReceivedAtUtc,
     DateTimeOffset CreatedAtUtc,
+    string IdempotencyKey,
     bool IsReversed,
     PaymentReversalResponse? Reversal)
 {
     public static PaymentResponse From(Payment payment)
         => new(
             payment.Id,
+            payment.StudentId,
             payment.BranchId,
-            payment.EnrollmentId,
-            payment.ReceiptNumber,
+            payment.ReceiptNo,
             payment.Amount,
-            payment.Method,
-            payment.PaidAtUtc,
-            payment.ReceivedBy,
-            payment.Notes,
+            payment.ReceivedAtUtc,
             payment.CreatedAtUtc,
+            payment.IdempotencyKey,
             payment.IsReversed,
             payment.Reversal is null ? null : PaymentReversalResponse.From(payment.Reversal));
 }

@@ -2,28 +2,21 @@ using Ledger.Domain.Common;
 
 namespace Ledger.Domain.Entities;
 
+/// <summary>
+/// Required schema: branches(id, name, code CHAR(3) UNIQUE).
+/// The code is exactly three characters (stored uppercase) and also forms
+/// part of every receipt number issued for the branch (3 + 7 digits).
+/// </summary>
 public class Branch : Entity
 {
     public string Name { get; private set; } = string.Empty;
 
-    /// <summary>Short branch code, unique across branches (enforced in the database).</summary>
+    /// <summary>Exactly 3 characters; unique across branches (database CHAR(3) UNIQUE).</summary>
     public string Code { get; private set; } = string.Empty;
-
-    public string? Address { get; private set; }
-
-    public bool IsActive { get; private set; }
-
-    public DateTimeOffset CreatedAtUtc { get; private set; }
-
-    public DateTimeOffset UpdatedAtUtc { get; private set; }
 
     public virtual BranchReceiptCounter? ReceiptCounter { get; private set; }
 
     public virtual ICollection<Student> Students { get; private set; } = new List<Student>();
-
-    public virtual ICollection<Course> Courses { get; private set; } = new List<Course>();
-
-    public virtual ICollection<Enrollment> Enrollments { get; private set; } = new List<Enrollment>();
 
     public virtual ICollection<Payment> Payments { get; private set; } = new List<Payment>();
 
@@ -31,36 +24,18 @@ public class Branch : Entity
     {
     }
 
-    public Branch(Guid id, string name, string code, DateTimeOffset createdAtUtc, string? address = null)
+    public Branch(Guid id, string name, string code)
         : base(id)
     {
         Name = Guard.RequireRequiredString(name, nameof(name), 200);
-        Code = Guard.RequireRequiredString(code, nameof(code), 50).ToUpperInvariant();
-        Address = Guard.OptionalString(address, nameof(address), 500);
-        Guard.RequireUtc(createdAtUtc, nameof(createdAtUtc));
-        CreatedAtUtc = createdAtUtc;
-        UpdatedAtUtc = createdAtUtc;
-        IsActive = true;
+        Code = Guard.RequireFixedLengthString(code, nameof(code), 3).ToUpperInvariant();
     }
 
-    public static Branch Create(string name, string code, DateTimeOffset createdAtUtc, string? address = null)
-        => new(Guid.NewGuid(), name, code, createdAtUtc, address);
+    public static Branch Create(string name, string code)
+        => new(Guid.NewGuid(), name, code);
 
-    public void Rename(string name, DateTimeOffset updatedAtUtc)
+    public void Rename(string name)
     {
         Name = Guard.RequireRequiredString(name, nameof(name), 200);
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
-    }
-
-    public void Deactivate(DateTimeOffset updatedAtUtc)
-    {
-        IsActive = false;
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
-    }
-
-    public void Activate(DateTimeOffset updatedAtUtc)
-    {
-        IsActive = true;
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
     }
 }

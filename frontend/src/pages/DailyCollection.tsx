@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Banknote, Coins, Printer, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
+import { Banknote, Printer, ReceiptText, RotateCcw, Wallet } from 'lucide-react';
 import { getDailyCollection } from '../api/services';
 import type { Payment } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
@@ -14,17 +14,6 @@ import {
   isValidDateInputValue,
 } from '../utils/dhakaTime';
 import { formatTaka } from '../utils/money';
-
-function methodLabel(method: string): string {
-  switch (method) {
-    case 'BankTransfer':
-      return 'Bank Transfer';
-    case 'MobileBanking':
-      return 'Mobile Banking';
-    default:
-      return method;
-  }
-}
 
 function shortId(id: string): string {
   return id.length > 8 ? `${id.slice(0, 8)}…` : id;
@@ -44,49 +33,28 @@ export function DailyCollection() {
 
   if (!selectedBranch) return null;
 
-  const cashTotal =
-    report?.byMethod.find((m) => m.method === 'Cash')?.amount ?? 0;
-  const mobileTotal =
-    report?.byMethod.find((m) => m.method === 'MobileBanking')?.amount ?? 0;
-
   const columns: DataTableColumn<Payment>[] = [
     {
       key: 'receipt',
       header: 'Receipt No.',
       render: (payment) => (
-        <span className="font-mono text-[13px] font-medium text-slate-900">
-          #{payment.receiptNumber}
-        </span>
+        <span className="font-mono text-[13px] font-medium text-slate-900">{payment.receiptNo}</span>
       ),
     },
     {
-      key: 'enrollment',
-      header: 'Enrollment',
+      key: 'student',
+      header: 'Student',
       render: (payment) => (
-        <span className="font-mono text-xs text-slate-500" title={payment.enrollmentId}>
-          {shortId(payment.enrollmentId)}
+        <span className="font-mono text-xs text-slate-500" title={payment.studentId}>
+          {shortId(payment.studentId)}
         </span>
       ),
-    },
-    {
-      key: 'method',
-      header: 'Method',
-      render: (payment) => (
-        <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200">
-          {methodLabel(payment.method)}
-        </span>
-      ),
-    },
-    {
-      key: 'receivedBy',
-      header: 'Received by',
-      render: (payment) => payment.receivedBy,
     },
     {
       key: 'time',
-      header: 'Time (Dhaka)',
+      header: 'Received (Dhaka)',
       render: (payment) => (
-        <span className="text-slate-500">{formatDhakaDateTime(payment.paidAtUtc)}</span>
+        <span className="text-slate-500">{formatDhakaDateTime(payment.receivedAtUtc)}</span>
       ),
     },
     {
@@ -168,51 +136,27 @@ export function DailyCollection() {
           tone="indigo"
         />
         <StatCard
-          title="Cash collected"
-          value={formatTaka(cashTotal)}
-          subtitle="From server method breakdown"
-          icon={Coins}
-          tone="amber"
+          title="Reversed payments"
+          value={String(report?.reversedCount ?? 0)}
+          subtitle="Excluded from the collected total"
+          icon={RotateCcw}
+          tone="rose"
         />
         <StatCard
-          title="Mobile banking"
-          value={formatTaka(mobileTotal)}
-          subtitle="From server method breakdown"
-          icon={Smartphone}
-          tone="sky"
+          title="Reversed amount"
+          value={formatTaka(report?.reversedAmount ?? 0)}
+          subtitle="Full reversals only"
+          icon={Wallet}
+          tone="amber"
         />
       </div>
 
-      {report && report.reversedCount > 0 ? (
-        <InfoBanner>
-          <span className="inline-flex items-center gap-2">
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            {report.reversedCount} reversed payment(s) totalling{' '}
-            {formatTaka(report.reversedAmount)} are excluded from the collected total above.
-          </span>
-        </InfoBanner>
-      ) : (
-        <InfoBanner>
-          Receipt numbers are gapless per branch and assigned transactionally with
-          each payment. Posted payments are never edited or deleted — corrections
-          happen through reversals, which are excluded from the totals above.
-        </InfoBanner>
-      )}
-
-      {report && report.byMethod.length > 0 ? (
-        <div className="flex flex-wrap gap-2" aria-label="Collection by method">
-          {report.byMethod.map((methodTotal) => (
-            <span
-              key={methodTotal.method}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 shadow-sm"
-            >
-              {methodLabel(methodTotal.method)}
-              <span className="font-semibold text-slate-900">{formatTaka(methodTotal.amount)}</span>
-              <span className="text-xs text-slate-400">×{methodTotal.count}</span>
-            </span>
-          ))}
-        </div>
-      ) : null}
+      <InfoBanner>
+        Receipt numbers are gapless per branch and assigned transactionally with
+        each payment. A payment cannot exceed the student’s outstanding due
+        (total payable minus non-reversed payments), validated by the server
+        under lock.
+      </InfoBanner>
 
       <DataTable
         columns={columns}

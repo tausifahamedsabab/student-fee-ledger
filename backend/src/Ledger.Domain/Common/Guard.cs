@@ -44,6 +44,18 @@ internal static class Guard
         return trimmed;
     }
 
+    /// <summary>Requires a string that, after trimming, is exactly <paramref name="length"/> characters.</summary>
+    public static string RequireFixedLengthString(string? value, string paramName, int length)
+    {
+        var result = RequireRequiredString(value, paramName, length);
+        if (result.Length != length)
+        {
+            throw new ArgumentException($"Value must be exactly {length} characters.", paramName);
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// All timestamps are stored as timestamptz in UTC. Callers must supply
     /// a <see cref="DateTimeOffset"/> whose offset is exactly zero; silently

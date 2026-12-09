@@ -5,20 +5,18 @@ namespace Ledger.Api.Contracts;
 
 public sealed record CreateAdmissionRequest(
     [Required] Guid BranchId,
-    [Required, MaxLength(200)] string FullName,
+    [Required] Guid ProgramId,
+    [Required, MaxLength(200)] string Name,
+    [Required, MaxLength(30)] string Mobile,
     [Required, MinLength(1)] IReadOnlyList<Guid> CourseIds,
-    [Range(0, 100)] decimal DiscountPercent = 0m,
-    [MaxLength(50)] string? StudentCode = null,
-    [MaxLength(30)] string? Phone = null,
-    [EmailAddress, MaxLength(256)] string? Email = null,
-    DateTimeOffset? EnrolledAtUtc = null);
+    [Range(0, 100)] decimal DiscountPercent = 0m);
 
 public sealed record AdmissionResponse(
     StudentResponse Student,
-    EnrollmentResponse Enrollment)
+    IReadOnlyList<StudentCourseResponse> Courses)
 {
     public static AdmissionResponse From(AdmissionResult result)
         => new(
             StudentResponse.From(result.Student),
-            EnrollmentResponse.From(result.Enrollment));
+            result.Student.StudentCourses.Select(StudentCourseResponse.From).ToList());
 }

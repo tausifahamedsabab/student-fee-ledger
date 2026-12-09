@@ -8,7 +8,7 @@ namespace Ledger.Api.Controllers;
 [Route("api/admissions")]
 public sealed class AdmissionsController(IAdmissionService admissions) : ControllerBase
 {
-    /// <summary>Admits a student and creates their first enrollment atomically.</summary>
+    /// <summary>Admits a student with snapshotted course fees/discounts/payables.</summary>
     [HttpPost]
     public async Task<ActionResult<AdmissionResponse>> Create(
         [FromBody] CreateAdmissionRequest request,
@@ -17,13 +17,11 @@ public sealed class AdmissionsController(IAdmissionService admissions) : Control
         var result = await admissions.AdmitAsync(
             new AdmitStudentRequest(
                 request.BranchId,
-                request.FullName,
+                request.ProgramId,
+                request.Name,
+                request.Mobile,
                 request.CourseIds,
-                request.DiscountPercent,
-                request.StudentCode,
-                request.Phone,
-                request.Email,
-                request.EnrolledAtUtc),
+                request.DiscountPercent),
             cancellationToken);
 
         return Created(

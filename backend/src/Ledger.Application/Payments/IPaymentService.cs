@@ -1,31 +1,42 @@
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 
 namespace Ledger.Application.Payments;
 
 public sealed record RecordPaymentRequest(
-    Guid EnrollmentId,
+    Guid StudentId,
     Guid BranchId,
     long Amount,
-    PaymentMethod Method,
-    string ReceivedBy,
-    string? Notes = null,
-    DateTimeOffset? PaidAtUtc = null);
+    string IdempotencyKey,
+    DateTimeOffset? ReceivedAtUtc = null);
+
+/// <summary><see cref="IsNew"/> is false when the idempotency key replayed an earlier payment.</summary>
+public sealed record RecordPaymentResult(Payment Payment, bool IsNew);
 
 public sealed record ReversePaymentRequest(
     Guid PaymentId,
     string Reason,
-    string ReversedBy);
+    string IdempotencyKey);
+
+/// <summary><see cref="IsNew"/> is false when the idempotency key replayed an earlier reversal.</summary>
+public sealed record ReversePaymentResult(PaymentReversal Reversal, bool IsNew);
 
 public interface IPaymentService
 {
-    Task<Payment> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Records a payment atomically: locks the student row, validates the
+    /// amount against the calculated due (total_payable − net paid),
+    /// allocates the next gapless receipt number from the branch counter,
+    /// and inserts — all in one PostgreSQL transaction. Replaying the same
+    /// idempotency key with the same payload returns the original payment.
+    /// </summary>
+    Task<RecordPaymentResult> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default);
 
-    Task<PaymentReversal> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Creates the single full reversal for a payment (immutable original).</summary>
+    Task<ReversePaymentResult> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default);
 
     /// <returns>The payment including its reversal (if any).</returns>
     Task<Payment> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
-    /// <returns>Payments of an enrollment (including reversals), newest first.</returns>
-    Task<IReadOnlyList<Payment>> ListByEnrollmentAsync(Guid enrollmentId, CancellationToken cancellationToken = default);
+    /// <returns>Payments of a student (including reversals), newest first.</returns>
+    Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default);
 }

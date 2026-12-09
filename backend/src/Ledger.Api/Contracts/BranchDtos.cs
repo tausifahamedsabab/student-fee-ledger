@@ -5,25 +5,11 @@ namespace Ledger.Api.Contracts;
 
 public sealed record CreateBranchRequest(
     [Required, MaxLength(200)] string Name,
-    [Required, MaxLength(50)] string Code,
-    [MaxLength(500)] string? Address = null);
+    // Exactly 3 characters (backend CHAR(3)); validated in the domain too.
+    [Required, MinLength(3), MaxLength(3)] string Code);
 
-public sealed record BranchResponse(
-    Guid Id,
-    string Name,
-    string Code,
-    string? Address,
-    bool IsActive,
-    DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc)
+public sealed record BranchResponse(Guid Id, string Name, string Code)
 {
     public static BranchResponse From(Branch branch)
-        => new(
-            branch.Id,
-            branch.Name,
-            branch.Code,
-            branch.Address,
-            branch.IsActive,
-            branch.CreatedAtUtc,
-            branch.UpdatedAtUtc);
+        => new(branch.Id, branch.Name, branch.Code);
 }

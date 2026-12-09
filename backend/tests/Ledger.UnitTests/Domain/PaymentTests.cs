@@ -1,7 +1,6 @@
 using System.Reflection;
 using Ledger.Domain.Common;
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 
 namespace Ledger.UnitTests.Domain;
 
@@ -10,26 +9,26 @@ public class PaymentTests
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset DhakaTime = new(2026, 1, 1, 6, 0, 0, TimeSpan.FromHours(6));
 
-    private static Payment CreatePayment(long amount = 5000L, long receiptNumber = 1L)
+    private static Payment CreatePayment(long amount = 5000L, string? receiptNo = null, string? idempotencyKey = null)
         => new(
             Guid.NewGuid(),
             Guid.NewGuid(),
             Guid.NewGuid(),
-            receiptNumber,
+            receiptNo ?? "DHK0000001",
             amount,
-            PaymentMethod.Cash,
             Now,
-            "cashier-1");
+            idempotencyKey ?? Guid.NewGuid().ToString());
 
     [Fact]
-    public void Payment_Create_StoresLongAmountAndReceiptNumber()
+    public void Payment_Create_StoresLongAmountAndReceiptNo()
     {
-        var payment = CreatePayment(amount: 12345L, receiptNumber: 42L);
+        var payment = CreatePayment(amount: 12345L);
 
         Assert.Equal(12345L, payment.Amount);
-        Assert.Equal(42L, payment.ReceiptNumber);
+        Assert.Equal("DHK0000001", payment.ReceiptNo);
         Assert.IsType<long>(payment.Amount);
         Assert.False(payment.IsReversed);
+        Assert.False(string.IsNullOrWhiteSpace(payment.IdempotencyKey));
     }
 
     [Theory]
@@ -41,37 +40,44 @@ public class PaymentTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void Payment_Create_RejectsNonPositiveReceiptNumber(long receiptNumber)
+    [InlineData("")]
+    [InlineData("DHK1")]
+    [InlineData("DHK00000001")] // 11 chars
+    public void Payment_Create_RequiresExactlyTenCharacterReceiptNo(string receiptNo)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => CreatePayment(receiptNumber: receiptNumber));
+        Assert.Throws<ArgumentException>(() => CreatePayment(receiptNo: receiptNo));
     }
 
     [Fact]
-    public void Payment_Create_RejectsNonUtcPaidAt()
+    public void Payment_FormatReceiptNo_CombinesBranchCodeAndSequence()
     {
-        Assert.Throws<ArgumentException>(() => new Payment(
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            receiptNumber: 1L, amount: 100L, PaymentMethod.Cash,
-            paidAtUtc: DhakaTime, receivedBy: "cashier-1"));
+        Assert.Equal("DHK0000041", Payment.FormatReceiptNo("dhk", 41L));
+        Assert.Equal("UTT9999999", Payment.FormatReceiptNo("UTT", 9_999_999L));
+        Assert.Throws<ArgumentException>(() => Payment.FormatReceiptNo("DHKA", 1L));
+        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("DHK", 0L));
+        Assert.Throws<DomainException>(() => Payment.FormatReceiptNo("DHK", 10_000_000L));
     }
 
     [Fact]
-    public void Payment_Create_RequiresReceivedBy()
+    public void Payment_Create_RejectsNonUtcReceivedAt()
     {
         Assert.Throws<ArgumentException>(() => new Payment(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            receiptNumber: 1L, amount: 100L, PaymentMethod.Cash,
-            paidAtUtc: Now, receivedBy: "  "));
+            "DHK0000001", 100L, DhakaTime, Guid.NewGuid().ToString()));
+    }
+
+    [Fact]
+    public void Payment_Create_RequiresIdempotencyKey()
+    {
+        Assert.Throws<ArgumentException>(() => CreatePayment(idempotencyKey: "  "));
+        Assert.Throws<ArgumentException>(() => new Payment(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            "DHK0000001", 100L, Now, null!));
     }
 
     [Fact]
     public void Payment_HasNoPublicSetters_AndNoMutatorMethods()
     {
-        // Payments are immutable: every property must lack a public setter,
-        // and the type must not expose public instance methods other than
-        // constructors/getters inherited from object/Entity.
         var publicSetters = typeof(Payment)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.SetMethod is { IsPublic: true })
@@ -82,7 +88,7 @@ public class PaymentTests
 
         var mutatorNames = typeof(Payment)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(m => !m.IsSpecialName) // exclude property getters
+            .Where(m => !m.IsSpecialName)
             .Select(m => m.Name)
             .ToList();
 
@@ -90,38 +96,40 @@ public class PaymentTests
     }
 
     [Fact]
-    public void PaymentReversal_CreateForPayment_ReversesFullAmountAndMarksPayment()
+    public void PaymentReversal_CreateForPayment_MarksPaymentReversed()
     {
         var payment = CreatePayment(amount: 7500L);
+        var key = Guid.NewGuid().ToString();
 
-        var reversal = PaymentReversal.CreateForPayment(payment, "Wrong amount entered", "manager-1", Now.AddHours(1));
+        var reversal = PaymentReversal.CreateForPayment(payment, "Wrong amount entered", key, Now.AddHours(1));
 
         Assert.Equal(payment.Id, reversal.PaymentId);
-        Assert.Equal(7500L, reversal.Amount);
+        Assert.Equal(key, reversal.IdempotencyKey);
         Assert.Equal("Wrong amount entered", reversal.Reason);
         Assert.True(payment.IsReversed);
         Assert.Same(reversal, payment.Reversal);
+        Assert.Same(payment, reversal.Payment);
     }
 
     [Fact]
     public void PaymentReversal_CreateForPayment_RejectsSecondReversal()
     {
         var payment = CreatePayment();
-        PaymentReversal.CreateForPayment(payment, "First", "manager-1", Now);
+        PaymentReversal.CreateForPayment(payment, "First", Guid.NewGuid().ToString(), Now);
 
         Assert.Throws<DomainException>(
-            () => PaymentReversal.CreateForPayment(payment, "Second", "manager-1", Now.AddHours(1)));
+            () => PaymentReversal.CreateForPayment(payment, "Second", Guid.NewGuid().ToString(), Now.AddHours(1)));
     }
 
     [Fact]
-    public void PaymentReversal_Create_RequiresReasonAndPositiveAmount()
+    public void PaymentReversal_Create_RequiresReasonAndIdempotencyKey()
     {
         var paymentId = Guid.NewGuid();
 
         Assert.Throws<ArgumentException>(() => new PaymentReversal(
-            Guid.NewGuid(), paymentId, 100L, "  ", "manager-1", Now));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new PaymentReversal(
-            Guid.NewGuid(), paymentId, 0L, "reason", "manager-1", Now));
+            Guid.NewGuid(), paymentId, "  ", Guid.NewGuid().ToString(), Now));
+        Assert.Throws<ArgumentException>(() => new PaymentReversal(
+            Guid.NewGuid(), paymentId, "reason", " ", Now));
     }
 
     [Fact]

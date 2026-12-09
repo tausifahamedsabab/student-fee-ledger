@@ -9,7 +9,6 @@ public interface IBranchRepository
     Task AddAsync(Branch branch, CancellationToken cancellationToken = default);
 
     Task<(IReadOnlyList<Branch> Items, int TotalCount)> ListAsync(
-        bool activeOnly,
         int skip,
         int take,
         CancellationToken cancellationToken = default);

@@ -1,31 +1,26 @@
 using Ledger.Application.Payments;
 using Ledger.Domain.Common;
 using Ledger.Domain.Entities;
-using Ledger.Domain.Enums;
 using Ledger.Infrastructure.Common;
 using Ledger.Infrastructure.Persistence;
 using Ledger.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Ledger.IntegrationTests;
 
 /// <summary>
 /// Live-PostgreSQL tests for the gapless receipt counter, the migration,
-/// and the payment-immutability guard. They require a disposable test
-/// database (migrations are applied automatically) and no-op unless the
-/// LEDGER_TEST_CONNECTION_STRING environment variable is set, e.g.:
-///   Host=localhost;Port=55432;Database=student_fee_ledger_test;Username=postgres;Password=postgres
+/// payment immutability, concurrent reversals, and idempotency. They
+/// require a disposable test database (migrations are applied
+/// automatically) and no-op unless LEDGER_TEST_CONNECTION_STRING is set.
 /// Filter with: dotnet test --filter "Category=LivePostgreSQL"
 /// </summary>
 [Trait("Category", "LivePostgreSQL")]
 public class ReceiptCounterIntegrationTests
 {
-    private sealed record SeededBranch(Guid BranchId, Guid EnrollmentId);
+    private sealed record SeededBranch(Guid BranchId, Guid StudentId, string Code);
 
-    /// <summary>
-    /// Returns the test connection string, or null when the environment
-    /// variable is not set (tests then return without asserting anything).
-    /// </summary>
     private static string? GetConnectionStringOrNull()
     {
         var connectionString = Environment.GetEnvironmentVariable("LEDGER_TEST_CONNECTION_STRING");
@@ -39,37 +34,56 @@ public class ReceiptCounterIntegrationTests
 
     private static PaymentService CreatePaymentService(LedgerDbContext context)
         => new(
-            new EnrollmentRepository(context),
+            new StudentRepository(context),
+            new BranchRepository(context),
             new PaymentRepository(context),
             new ReceiptNumberAllocator(context),
             new UnitOfWork(context),
             new SystemClock());
 
+    private static string RandomBranchCode()
+        => Guid.NewGuid().ToString("N")[..3].ToUpperInvariant();
+
     private static async Task<SeededBranch> SeedBranchAsync(string connectionString)
     {
         var now = DateTimeOffset.UtcNow;
-        var branch = Branch.Create(
-            "Test Branch",
-            "T" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
-            now);
-        var student = Student.Create(branch.Id, "Test Student", now);
-        var course = Course.Create(branch.Id, "Test Course", "C1", 10_000L, now);
-        var enrollment = Enrollment.Create(student.Id, branch.Id, now);
-        enrollment.AddCourse(course);
-        var counter = BranchReceiptCounter.Create(branch.Id, now);
 
-        await using var context = CreateContext(connectionString);
-        // Idempotent: ensures the schema exists regardless of test order.
-        await context.Database.MigrateAsync();
-        context.Branches.Add(branch);
-        context.Students.Add(student);
-        context.Courses.Add(course);
-        context.Enrollments.Add(enrollment);
-        context.BranchReceiptCounters.Add(counter);
-        await context.SaveChangesAsync();
+        // Branch codes are CHAR(3): retry with a fresh random code if the
+        // 17k code space collides with an earlier test's branch.
+        for (var attempt = 0; attempt < 25; attempt++)
+        {
+            var code = RandomBranchCode();
+            var branch = Branch.Create("Test Branch", code);
+            var program = Ledger.Domain.Entities.Program.Create("Test Program", now);
+            var course = Course.Create(program.Id, "Test Course", 10_000L);
+            var student = Student.Admit(branch.Id, program.Id, "Test Student", "01700000000", 0m, [course], now);
+            var counter = BranchReceiptCounter.Create(branch.Id);
 
-        return new SeededBranch(branch.Id, enrollment.Id);
+            await using var context = CreateContext(connectionString);
+            await context.Database.MigrateAsync();
+            context.Branches.Add(branch);
+            context.Programs.Add(program);
+            context.Courses.Add(course);
+            context.Students.Add(student);
+            context.BranchReceiptCounters.Add(counter);
+            try
+            {
+                await context.SaveChangesAsync();
+                return new SeededBranch(branch.Id, student.Id, code);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Code collision: clear tracked entities and retry.
+                context.ChangeTracker.Clear();
+                if (attempt == 24) throw;
+            }
+        }
+
+        throw new InvalidOperationException("Could not allocate a unique 3-char branch code.");
     }
+
+    private static bool IsUniqueViolation(DbUpdateException ex)
+        => ex.InnerException is PostgresException { SqlState: "23505" };
 
     [Fact]
     public async Task RecordPayment_AssignsGaplessReceiptNumbersPerBranch()
@@ -90,12 +104,13 @@ public class ReceiptCounterIntegrationTests
         var service = CreatePaymentService(context);
 
         var first = await service.RecordPaymentAsync(new RecordPaymentRequest(
-            seed.EnrollmentId, seed.BranchId, 5_000L, PaymentMethod.Cash, "tester"));
+            seed.StudentId, seed.BranchId, 5_000L, Guid.NewGuid().ToString()));
         var second = await service.RecordPaymentAsync(new RecordPaymentRequest(
-            seed.EnrollmentId, seed.BranchId, 6_000L, PaymentMethod.BankTransfer, "tester"));
+            seed.StudentId, seed.BranchId, 4_000L, Guid.NewGuid().ToString()));
 
-        Assert.Equal(1L, first.ReceiptNumber);
-        Assert.Equal(2L, second.ReceiptNumber);
+        Assert.True(first.IsNew && second.IsNew);
+        Assert.Equal($"{seed.Code}0000001", first.Payment.ReceiptNo);
+        Assert.Equal($"{seed.Code}0000002", second.Payment.ReceiptNo);
     }
 
     [Fact]
@@ -114,13 +129,13 @@ public class ReceiptCounterIntegrationTests
         await using (var context = CreateContext(connectionString))
         {
             await using var transaction = await context.Database.BeginTransactionAsync();
-            var receiptNumber = await new ReceiptNumberAllocator(context)
+            var sequence = await new ReceiptNumberAllocator(context)
                 .AllocateNextAsync(seed.BranchId);
-            Assert.Equal(1L, receiptNumber);
+            Assert.Equal(1L, sequence);
 
             context.Payments.Add(new Payment(
-                Guid.NewGuid(), seed.BranchId, seed.EnrollmentId,
-                receiptNumber, 1_000L, PaymentMethod.Cash, now, "tester"));
+                Guid.NewGuid(), seed.StudentId, seed.BranchId,
+                Payment.FormatReceiptNo(seed.Code, sequence), 1_000L, now, Guid.NewGuid().ToString()));
             await context.SaveChangesAsync();
 
             await transaction.RollbackAsync();
@@ -130,9 +145,9 @@ public class ReceiptCounterIntegrationTests
         await using (var context = CreateContext(connectionString))
         {
             await using var transaction = await context.Database.BeginTransactionAsync();
-            var receiptNumber = await new ReceiptNumberAllocator(context)
+            var sequence = await new ReceiptNumberAllocator(context)
                 .AllocateNextAsync(seed.BranchId);
-            Assert.Equal(1L, receiptNumber);
+            Assert.Equal(1L, sequence);
             await transaction.CommitAsync();
         }
     }
@@ -184,10 +199,10 @@ public class ReceiptCounterIntegrationTests
         Guid paymentId;
         await using (var context = CreateContext(connectionString))
         {
-            var payment = await CreatePaymentService(context).RecordPaymentAsync(
+            var result = await CreatePaymentService(context).RecordPaymentAsync(
                 new RecordPaymentRequest(
-                    seed.EnrollmentId, seed.BranchId, 5_000L, PaymentMethod.Cash, "tester"));
-            paymentId = payment.Id;
+                    seed.StudentId, seed.BranchId, 5_000L, Guid.NewGuid().ToString()));
+            paymentId = result.Payment.Id;
         }
 
         await using (var context = CreateContext(connectionString))
@@ -223,10 +238,10 @@ public class ReceiptCounterIntegrationTests
         Guid paymentId;
         await using (var context = CreateContext(connectionString))
         {
-            var payment = await CreatePaymentService(context).RecordPaymentAsync(
+            var result = await CreatePaymentService(context).RecordPaymentAsync(
                 new RecordPaymentRequest(
-                    seed.EnrollmentId, seed.BranchId, 5_000L, PaymentMethod.Cash, "tester"));
-            paymentId = payment.Id;
+                    seed.StudentId, seed.BranchId, 5_000L, Guid.NewGuid().ToString()));
+            paymentId = result.Payment.Id;
         }
 
         async Task<bool> TryReverseAsync()
@@ -235,13 +250,13 @@ public class ReceiptCounterIntegrationTests
             try
             {
                 await CreatePaymentService(context).ReversePaymentAsync(
-                    new ReversePaymentRequest(paymentId, "Concurrent reversal", "tester"));
+                    new ReversePaymentRequest(paymentId, "Concurrent reversal", Guid.NewGuid().ToString()));
                 return true;
             }
             catch (Exception ex) when (ex is DomainException or DbUpdateException)
             {
                 // Loser paths: domain guard (already reversed) or the unique
-                // index on payment_reversals.payment_id (PostgreSQL, 23505).
+                // indexes on payment_reversals (PostgreSQL, 23505).
                 return false;
             }
         }
@@ -251,5 +266,34 @@ public class ReceiptCounterIntegrationTests
 
         await using var verify = CreateContext(connectionString);
         Assert.Equal(1, await verify.PaymentReversals.CountAsync(r => r.PaymentId == paymentId));
+    }
+
+    [Fact]
+    public async Task DuplicateIdempotencyKey_ReplaysWithoutBurningReceiptNumber()
+    {
+        var connectionString = GetConnectionStringOrNull();
+        if (connectionString is null)
+        {
+            return;
+        }
+        var seed = await SeedBranchAsync(connectionString);
+        var key = Guid.NewGuid().ToString();
+
+        await using var context = CreateContext(connectionString);
+        var service = CreatePaymentService(context);
+
+        var first = await service.RecordPaymentAsync(
+            new RecordPaymentRequest(seed.StudentId, seed.BranchId, 1_000L, key));
+        var replay = await service.RecordPaymentAsync(
+            new RecordPaymentRequest(seed.StudentId, seed.BranchId, 1_000L, key));
+        var next = await service.RecordPaymentAsync(new RecordPaymentRequest(
+            seed.StudentId, seed.BranchId, 1_000L, Guid.NewGuid().ToString()));
+
+        Assert.True(first.IsNew);
+        Assert.False(replay.IsNew);
+        Assert.Equal(first.Payment.Id, replay.Payment.Id);
+        // The replay must not burn a receipt number: next payment is #2.
+        Assert.Equal($"{seed.Code}0000002", next.Payment.ReceiptNo);
+        Assert.Equal(2, await context.Payments.CountAsync(p => p.StudentId == seed.StudentId));
     }
 }

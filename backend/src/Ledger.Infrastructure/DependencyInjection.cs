@@ -2,10 +2,10 @@ using Ledger.Application.Admissions;
 using Ledger.Application.Branches;
 using Ledger.Application.Common.Interfaces;
 using Ledger.Application.Courses;
-using Ledger.Application.Enrollments;
 using Ledger.Application.Payments;
 using Ledger.Application.Persistence;
 using Ledger.Application.Persistence.Repositories;
+using Ledger.Application.Programs;
 using Ledger.Application.Reports;
 using Ledger.Application.Students;
 using Ledger.Infrastructure.Common;
@@ -56,17 +56,17 @@ public static class DependencyInjection
 
         services.AddScoped<IBranchRepository, BranchRepository>();
         services.AddScoped<IBranchReceiptCounterRepository, BranchReceiptCounterRepository>();
+        services.AddScoped<IProgramRepository, ProgramRepository>();
         services.AddScoped<IStudentRepository, StudentRepository>();
         services.AddScoped<ICourseRepository, CourseRepository>();
-        services.AddScoped<IEnrollmentRepository, EnrollmentRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IReceiptNumberAllocator, ReceiptNumberAllocator>();
         services.AddScoped<IBranchService, BranchService>();
+        services.AddScoped<IProgramService, ProgramService>();
         services.AddScoped<ICourseService, CourseService>();
         services.AddScoped<IAdmissionService, AdmissionService>();
         services.AddScoped<IStudentService, StudentService>();
-        services.AddScoped<IEnrollmentService, EnrollmentService>();
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<IDailyCollectionService, DailyCollectionService>();
 

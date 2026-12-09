@@ -9,24 +9,24 @@ namespace Ledger.Application.Admissions;
 public sealed class AdmissionService : IAdmissionService
 {
     private readonly IBranchRepository _branches;
+    private readonly IProgramRepository _programs;
     private readonly ICourseRepository _courses;
     private readonly IStudentRepository _students;
-    private readonly IEnrollmentRepository _enrollments;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClock _clock;
 
     public AdmissionService(
         IBranchRepository branches,
+        IProgramRepository programs,
         ICourseRepository courses,
         IStudentRepository students,
-        IEnrollmentRepository enrollments,
         IUnitOfWork unitOfWork,
         IClock clock)
     {
         _branches = branches ?? throw new ArgumentNullException(nameof(branches));
+        _programs = programs ?? throw new ArgumentNullException(nameof(programs));
         _courses = courses ?? throw new ArgumentNullException(nameof(courses));
         _students = students ?? throw new ArgumentNullException(nameof(students));
-        _enrollments = enrollments ?? throw new ArgumentNullException(nameof(enrollments));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
@@ -43,6 +43,11 @@ public sealed class AdmissionService : IAdmissionService
                 throw new NotFoundException("Branch", request.BranchId);
             }
 
+            if (await _programs.GetByIdAsync(request.ProgramId, ct) is null)
+            {
+                throw new NotFoundException("Program", request.ProgramId);
+            }
+
             var courses = new List<Course>(request.CourseIds.Count);
             foreach (var courseId in request.CourseIds)
             {
@@ -50,34 +55,21 @@ public sealed class AdmissionService : IAdmissionService
                     ?? throw new NotFoundException("Course", courseId));
             }
 
-            var now = _clock.UtcNow;
-            var enrolledAtUtc = request.EnrolledAtUtc ?? now;
-
-            var student = Student.Create(
+            // Snapshots course name/fee + per-course discount/payable; totals
+            // are derived from the lines (domain rule, AwayFromZero rounding).
+            var student = Student.Admit(
                 request.BranchId,
-                request.FullName,
-                now,
-                request.StudentCode,
-                request.Phone,
-                request.Email);
-
-            var enrollment = Enrollment.Create(
-                student.Id,
-                request.BranchId,
-                enrolledAtUtc,
-                request.DiscountPercent);
-
-            foreach (var course in courses)
-            {
-                // Snapshots the course's current fee; rejects other-branch courses.
-                enrollment.AddCourse(course);
-            }
+                request.ProgramId,
+                request.Name,
+                request.Mobile,
+                request.DiscountPercent,
+                courses,
+                _clock.UtcNow);
 
             await _students.AddAsync(student, ct);
-            await _enrollments.AddAsync(enrollment, ct);
             await _unitOfWork.SaveChangesAsync(ct);
 
-            return new AdmissionResult(student, enrollment);
+            return new AdmissionResult(student);
         }, cancellationToken);
     }
 
@@ -88,6 +80,11 @@ public sealed class AdmissionService : IAdmissionService
         if (request.BranchId == Guid.Empty)
         {
             errors["branchId"] = ["BranchId is required."];
+        }
+
+        if (request.ProgramId == Guid.Empty)
+        {
+            errors["programId"] = ["ProgramId is required."];
         }
 
         if (request.CourseIds is null || request.CourseIds.Count == 0)
@@ -103,11 +100,6 @@ public sealed class AdmissionService : IAdmissionService
             || request.DiscountPercent > FeeCalculator.MaxDiscountPercent)
         {
             errors["discountPercent"] = ["Discount percent must be between 0 and 100."];
-        }
-
-        if (request.EnrolledAtUtc.HasValue && request.EnrolledAtUtc.Value.Offset != TimeSpan.Zero)
-        {
-            errors["enrolledAtUtc"] = ["EnrolledAtUtc must be in UTC (offset zero)."];
         }
 
         if (errors.Count > 0)

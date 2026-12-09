@@ -18,23 +18,10 @@ public sealed class BranchConfiguration : IEntityTypeConfiguration<Branch>
             .HasColumnName("name")
             .HasMaxLength(200)
             .IsRequired();
+        // Required schema: code CHAR(3) UNIQUE.
         builder.Property(x => x.Code)
             .HasColumnName("code")
-            .HasMaxLength(50)
-            .IsRequired();
-        builder.Property(x => x.Address)
-            .HasColumnName("address")
-            .HasMaxLength(500);
-        builder.Property(x => x.IsActive)
-            .HasColumnName("is_active")
-            .IsRequired();
-        builder.Property(x => x.CreatedAtUtc)
-            .HasColumnName("created_at_utc")
-            .HasColumnType("timestamptz")
-            .IsRequired();
-        builder.Property(x => x.UpdatedAtUtc)
-            .HasColumnName("updated_at_utc")
-            .HasColumnType("timestamptz")
+            .HasColumnType("char(3)")
             .IsRequired();
 
         builder.HasIndex(x => x.Code)
@@ -42,14 +29,6 @@ public sealed class BranchConfiguration : IEntityTypeConfiguration<Branch>
             .HasDatabaseName("ux_branches_code");
 
         builder.HasMany(x => x.Students)
-            .WithOne(x => x.Branch)
-            .HasForeignKey(x => x.BranchId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.HasMany(x => x.Courses)
-            .WithOne(x => x.Branch)
-            .HasForeignKey(x => x.BranchId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.HasMany(x => x.Enrollments)
             .WithOne(x => x.Branch)
             .HasForeignKey(x => x.BranchId)
             .OnDelete(DeleteBehavior.Restrict);

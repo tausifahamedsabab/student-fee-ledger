@@ -23,17 +23,11 @@ public sealed class BranchRepository : IBranchRepository
     }
 
     public async Task<(IReadOnlyList<Branch> Items, int TotalCount)> ListAsync(
-        bool activeOnly,
         int skip,
         int take,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Branches.AsNoTracking().AsQueryable();
-        if (activeOnly)
-        {
-            query = query.Where(b => b.IsActive);
-        }
-
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query
             .OrderBy(b => b.Name)

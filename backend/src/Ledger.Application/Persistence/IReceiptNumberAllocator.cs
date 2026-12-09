@@ -4,7 +4,7 @@ namespace Ledger.Application.Persistence;
 /// Allocates the next gapless receipt number for a branch.
 ///
 /// Contract: implementations MUST run an atomic
-/// <c>UPDATE branch_receipt_counters SET last_receipt_number = last_receipt_number + 1 WHERE branch_id = @branchId RETURNING last_receipt_number</c>
+/// <c>UPDATE branch_receipt_counters SET last_number = last_number + 1 WHERE branch_id = @branchId RETURNING last_number</c>
 /// on the same database connection and inside the same transaction as the
 /// subsequent payment insert (opened via
 /// <see cref="Ledger.Application.Common.Interfaces.IUnitOfWork.ExecuteInTransactionAsync{T}"/>).

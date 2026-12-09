@@ -2,8 +2,8 @@ import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { CircleCheck, Eye, UserPlus, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getUserMessage, isApiProblemError, mapServerFieldErrors } from '../api/errorMapping';
-import { admitStudent, getCourses } from '../api/services';
-import type { AdmissionResponse, Course } from '../api/types';
+import { admitStudent, getCourses, getPrograms } from '../api/services';
+import type { AdmissionResponse, Course, Program } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { FormField } from '../components/FormField';
 import { inputClassName } from '../components/formClasses';
@@ -11,57 +11,51 @@ import { PageContainer } from '../components/PageContainer';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
-  dhakaDateInputToStartOfDayUtc,
-  getTodayDhakaDateInputValue,
-  isValidDateInputValue,
-} from '../utils/dhakaTime';
-import {
   basisPointsToPercentNumber,
   discountTaka,
   formatTaka,
   parsePercentToBasisPoints,
   subtractTaka,
-  sumTaka,
 } from '../utils/money';
 
 interface AdmissionFormState {
-  fullName: string;
-  studentCode: string;
-  phone: string;
-  email: string;
+  name: string;
+  mobile: string;
   discountPercent: string;
-  admissionDate: string;
 }
 
-type AdmissionFormErrors = Partial<Record<keyof AdmissionFormState | 'courseIds' | 'branchId', string>>;
+type AdmissionFormErrors = Partial<Record<keyof AdmissionFormState | 'courseIds' | 'programId', string>>;
 
-const INITIAL_FORM: AdmissionFormState = {
-  fullName: '',
-  studentCode: '',
-  phone: '',
-  email: '',
-  discountPercent: '',
-  admissionDate: getTodayDhakaDateInputValue(),
-};
+const INITIAL_FORM: AdmissionFormState = { name: '', mobile: '', discountPercent: '' };
+
+const EMPTY_COURSES: Course[] = [];
 
 export function Admission() {
   const { selectedBranch, selectedBranchId } = useBranch();
   const [form, setForm] = useState<AdmissionFormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<AdmissionFormErrors>({});
+  const [programId, setProgramId] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [created, setCreated] = useState<AdmissionResponse | null>(null);
   const [recentAdmissions, setRecentAdmissions] = useState<AdmissionResponse[]>([]);
 
-  const fetchCourses = useCallback(async (): Promise<Course[]> => {
-    if (!selectedBranchId) return [];
-    return (await getCourses({ branchId: selectedBranchId, pageSize: 100 })).items;
-  }, [selectedBranchId]);
+  const fetchPrograms = useCallback(async (): Promise<Program[]> => {
+    return (await getPrograms({ pageSize: 100 })).items;
+  }, []);
+  const { data: programsData, loading: loadingPrograms, error: programsError, reload: reloadPrograms } =
+    useAsyncData(fetchPrograms);
+  const programs = programsData ?? [];
+  const effectiveProgramId = programId || programs[0]?.id || '';
 
+  const fetchCourses = useCallback(async (): Promise<Course[]> => {
+    if (!effectiveProgramId) return [];
+    return (await getCourses({ programId: effectiveProgramId, pageSize: 100 })).items;
+  }, [effectiveProgramId]);
   const { data: coursesData, loading: loadingCourses, error: coursesError, reload: reloadCourses } =
     useAsyncData(fetchCourses);
-  const courses = useMemo(() => coursesData ?? [], [coursesData]);
+  const courses = coursesData ?? EMPTY_COURSES;
 
   const updateField = (field: keyof AdmissionFormState, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -80,47 +74,36 @@ export function Admission() {
     [courses, selectedCourseIds],
   );
 
-  // Preview only — the authoritative breakdown comes from the server response.
+  // Preview only (per-line, integer basis points) — the server snapshots and
+  // returns the authoritative per-course discount/payable and totals.
   const discountBasisPoints = useMemo(
-    () =>
-      form.discountPercent.trim() === ''
-        ? 0
-        : parsePercentToBasisPoints(form.discountPercent),
+    () => (form.discountPercent.trim() === '' ? 0 : parsePercentToBasisPoints(form.discountPercent)),
     [form.discountPercent],
   );
-  const previewSubtotal = useMemo(
-    () => sumTaka(selectedCourses.map((c) => c.feeAmount)),
-    [selectedCourses],
+  const previewLines = useMemo(
+    () =>
+      selectedCourses.map((course) => {
+        const discount = discountBasisPoints === null ? 0 : discountTaka(course.feeAmount, discountBasisPoints);
+        return { course, discount, payable: subtractTaka(course.feeAmount, discount) };
+      }),
+    [selectedCourses, discountBasisPoints],
   );
-  const previewDiscount =
-    discountBasisPoints === null ? 0 : discountTaka(previewSubtotal, discountBasisPoints);
-  const previewPayable = subtractTaka(previewSubtotal, previewDiscount);
+  const previewTotalFee = previewLines.reduce((sum, line) => sum + line.course.feeAmount, 0);
+  const previewTotalDiscount = previewLines.reduce((sum, line) => sum + line.discount, 0);
+  const previewTotalPayable = previewLines.reduce((sum, line) => sum + line.payable, 0);
 
   const validate = useCallback((): boolean => {
     const nextErrors: AdmissionFormErrors = {};
-    if (form.fullName.trim().length < 3) {
-      nextErrors.fullName = 'Enter the student’s full name.';
-    }
-    if (form.email.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      nextErrors.email = 'Enter a valid email address.';
-    }
-    if (!isValidDateInputValue(form.admissionDate)) {
-      nextErrors.admissionDate = 'Choose a valid admission date.';
-    } else if (form.admissionDate > getTodayDhakaDateInputValue()) {
-      nextErrors.admissionDate = 'Admission date cannot be in the future.';
-    }
+    if (form.name.trim().length < 3) nextErrors.name = 'Enter the student’s full name.';
+    if (!form.mobile.trim()) nextErrors.mobile = 'Mobile number is required.';
+    if (!effectiveProgramId) nextErrors.programId = 'Select a program.';
     if (form.discountPercent.trim() !== '' && discountBasisPoints === null) {
       nextErrors.discountPercent = 'Enter a discount between 0 and 100 (up to 2 decimal places).';
     }
-    if (!selectedBranchId) {
-      nextErrors.branchId = 'Select a branch first (header).';
-    }
-    if (selectedCourseIds.length === 0) {
-      nextErrors.courseIds = 'Select at least one course.';
-    }
+    if (selectedCourseIds.length === 0) nextErrors.courseIds = 'Select at least one course.';
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
-  }, [form, discountBasisPoints, selectedBranchId, selectedCourseIds.length]);
+  }, [form, discountBasisPoints, effectiveProgramId, selectedCourseIds.length]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -133,17 +116,15 @@ export function Admission() {
     try {
       const response = await admitStudent({
         branchId: selectedBranchId,
-        fullName: form.fullName.trim(),
+        programId: effectiveProgramId,
+        name: form.name.trim(),
+        mobile: form.mobile.trim(),
         courseIds: selectedCourseIds,
         discountPercent: basisPointsToPercentNumber(discountBasisPoints),
-        studentCode: form.studentCode.trim() || null,
-        phone: form.phone.trim() || null,
-        email: form.email.trim() || null,
-        enrolledAtUtc: dhakaDateInputToStartOfDayUtc(form.admissionDate).toISOString(),
       });
       setCreated(response);
       setRecentAdmissions((current) => [response, ...current].slice(0, 5));
-      setForm({ ...INITIAL_FORM, admissionDate: getTodayDhakaDateInputValue() });
+      setForm(INITIAL_FORM);
       setSelectedCourseIds([]);
     } catch (submitFailure) {
       if (isApiProblemError(submitFailure)) {
@@ -159,23 +140,23 @@ export function Admission() {
     {
       key: 'student',
       header: 'Student',
-      render: (a) => <span className="font-medium text-slate-900">{a.student.fullName}</span>,
+      render: (a) => <span className="font-medium text-slate-900">{a.student.name}</span>,
     },
     {
-      key: 'code',
-      header: 'Student Code',
-      render: (a) => a.student.studentCode ?? '—',
+      key: 'mobile',
+      header: 'Mobile',
+      render: (a) => a.student.mobile,
     },
     {
       key: 'courses',
       header: 'Courses',
-      render: (a) => String(a.enrollment.courses.length),
+      render: (a) => String(a.courses.length),
     },
     {
       key: 'payable',
       header: 'Payable (server)',
       align: 'right',
-      render: (a) => <span className="font-semibold text-slate-900">{formatTaka(a.enrollment.payableAmount)}</span>,
+      render: (a) => <span className="font-semibold text-slate-900">{formatTaka(a.student.totalPayable)}</span>,
     },
     {
       key: 'action',
@@ -195,10 +176,12 @@ export function Admission() {
 
   if (!selectedBranch) return null;
 
+  const busy = submitting || loadingPrograms || loadingCourses;
+
   return (
     <PageContainer
       title="Admission"
-      description={`Admit a student to ${selectedBranch.name}. Fees are snapshotted and totals calculated by the server.`}
+      description={`Admit a student to ${selectedBranch.name}. The server snapshots course fees and returns the authoritative totals.`}
     >
       {created ? (
         <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-4">
@@ -207,12 +190,10 @@ export function Admission() {
             Student admitted successfully
           </p>
           <p className="mt-1 text-sm text-emerald-800">
-            {created.student.fullName} · Enrollment{' '}
-            <span className="font-medium">{created.enrollment.status}</span> · Total fees{' '}
-            {formatTaka(created.enrollment.totalFeeAmount)} · Discount{' '}
-            {formatTaka(created.enrollment.discountAmount)} ·{' '}
-            <span className="font-semibold">Payable {formatTaka(created.enrollment.payableAmount)}</span>
-            {' '}(amounts returned by the server).
+            {created.student.name} ({created.student.mobile}) · Total fees{' '}
+            {formatTaka(created.student.totalFee)} · Discount {formatTaka(created.student.totalDiscount)} ·{' '}
+            <span className="font-semibold">Payable {formatTaka(created.student.totalPayable)}</span>{' '}
+            (amounts returned by the server).
           </p>
           <Link
             to={`/students/${created.student.id}`}
@@ -240,63 +221,66 @@ export function Admission() {
               {submitError}
             </p>
           ) : null}
-          {errors.branchId ? (
-            <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-              {errors.branchId}
-            </p>
-          ) : null}
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <FormField label="Student full name" htmlFor="admission-full-name" required error={errors.fullName}>
+            <FormField label="Student full name" htmlFor="admission-name" required error={errors.name}>
               <input
-                id="admission-full-name"
+                id="admission-name"
                 type="text"
-                value={form.fullName}
-                onChange={(event) => updateField('fullName', event.target.value)}
+                value={form.name}
+                onChange={(event) => updateField('name', event.target.value)}
                 placeholder="e.g. Ariful Islam"
                 autoComplete="name"
-                className={inputClassName(errors.fullName)}
+                className={inputClassName(errors.name)}
               />
             </FormField>
-            <FormField label="Student code (optional)" htmlFor="admission-code" error={errors.studentCode} hint="Unique within this branch">
+            <FormField label="Mobile number" htmlFor="admission-mobile" required error={errors.mobile}>
               <input
-                id="admission-code"
-                type="text"
-                value={form.studentCode}
-                onChange={(event) => updateField('studentCode', event.target.value)}
-                placeholder="e.g. S-2026-001"
-                className={inputClassName(errors.studentCode)}
-              />
-            </FormField>
-            <FormField label="Guardian phone (optional)" htmlFor="admission-phone" error={errors.phone}>
-              <input
-                id="admission-phone"
+                id="admission-mobile"
                 type="tel"
-                value={form.phone}
-                onChange={(event) => updateField('phone', event.target.value)}
+                value={form.mobile}
+                onChange={(event) => updateField('mobile', event.target.value)}
                 placeholder="017xxxxxxxx"
-                className={inputClassName(errors.phone)}
+                className={inputClassName(errors.mobile)}
               />
             </FormField>
-            <FormField label="Email (optional)" htmlFor="admission-email" error={errors.email}>
-              <input
-                id="admission-email"
-                type="email"
-                value={form.email}
-                onChange={(event) => updateField('email', event.target.value)}
-                placeholder="guardian@example.com"
-                className={inputClassName(errors.email)}
-              />
-            </FormField>
-            <FormField label="Admission date" htmlFor="admission-date" required error={errors.admissionDate} hint="Dhaka business date">
-              <input
-                id="admission-date"
-                type="date"
-                value={form.admissionDate}
-                max={getTodayDhakaDateInputValue()}
-                onChange={(event) => updateField('admissionDate', event.target.value)}
-                className={inputClassName(errors.admissionDate)}
-              />
+            <FormField label="Program" htmlFor="admission-program" required error={errors.programId}>
+              <select
+                id="admission-program"
+                value={effectiveProgramId}
+                disabled={loadingPrograms || programs.length === 0}
+                onChange={(event) => {
+                  setProgramId(event.target.value);
+                  setSelectedCourseIds([]);
+                  setErrors((current) => ({ ...current, programId: undefined, courseIds: undefined }));
+                }}
+                className={inputClassName(errors.programId)}
+              >
+                {loadingPrograms ? (
+                  <option value="">Loading programs…</option>
+                ) : programs.length === 0 ? (
+                  <option value="">No programs configured</option>
+                ) : (
+                  programs.map((program) => (
+                    <option key={program.id} value={program.id}>
+                      {program.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              {programsError ? (
+                <span className="mt-1 block text-xs text-rose-600">
+                  Could not load programs: {programsError}{' '}
+                  <button type="button" onClick={reloadPrograms} className="font-semibold underline">
+                    Retry
+                  </button>
+                </span>
+              ) : programs.length === 0 && !loadingPrograms ? (
+                <span className="mt-1 block text-xs text-slate-500">
+                  Create a program on the{' '}
+                  <Link to="/setup" className="font-medium text-indigo-600">Setup page</Link> first.
+                </span>
+              ) : null}
             </FormField>
             <FormField
               label="Discount (%)"
@@ -321,7 +305,7 @@ export function Admission() {
               Courses <span className="text-rose-500" aria-hidden="true">*</span>
             </legend>
             <p className="mt-1 text-xs text-slate-500">
-              Selected courses are enrolled with their current fees snapshotted by the server.
+              Selected courses are snapshotted (name + fee) by the server at admission.
             </p>
             {loadingCourses ? (
               <div className="mt-3 space-y-2" aria-label="Loading courses">
@@ -337,7 +321,7 @@ export function Admission() {
               </p>
             ) : courses.length === 0 ? (
               <p className="mt-3 text-sm text-slate-500">
-                No courses configured for this branch yet — add one on the{' '}
+                No courses in this program yet — add one on the{' '}
                 <Link to="/setup" className="font-medium text-indigo-600 hover:text-indigo-500">
                   Setup page
                 </Link>
@@ -358,7 +342,6 @@ export function Admission() {
                         className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                       />
                       <span className="font-medium text-slate-800">{course.name}</span>
-                      <span className="text-xs text-slate-400">{course.code}</span>
                     </span>
                     <span className="font-medium text-slate-700">{formatTaka(course.feeAmount)}</span>
                   </label>
@@ -374,7 +357,7 @@ export function Admission() {
 
           <button
             type="submit"
-            disabled={submitting || loadingCourses}
+            disabled={busy}
             className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
             <UserPlus className="h-4 w-4" aria-hidden="true" />
@@ -388,35 +371,33 @@ export function Admission() {
             <Wallet className="h-5 w-5 text-indigo-600" aria-hidden="true" />
             Fee preview
           </h2>
-          {selectedCourses.length === 0 ? (
+          {previewLines.length === 0 ? (
             <p className="mt-3 text-sm text-slate-500">Select at least one course.</p>
           ) : (
             <dl className="mt-4 space-y-2 text-sm">
-              {selectedCourses.map((course) => (
-                <div key={course.id} className="flex items-center justify-between">
-                  <dt className="text-slate-600">{course.name}</dt>
-                  <dd className="font-medium text-slate-800">{formatTaka(course.feeAmount)}</dd>
+              {previewLines.map((line) => (
+                <div key={line.course.id} className="flex items-center justify-between">
+                  <dt className="text-slate-600">
+                    {line.course.name}
+                    {line.discount > 0 ? (
+                      <span className="block text-xs text-amber-700">discount −{formatTaka(line.discount)}</span>
+                    ) : null}
+                  </dt>
+                  <dd className="font-medium text-slate-800">{formatTaka(line.payable)}</dd>
                 </div>
               ))}
-              <div className="flex items-center justify-between border-t border-slate-100 pt-2">
-                <dt className="text-slate-600">Subtotal</dt>
-                <dd className="font-medium text-slate-800">{formatTaka(previewSubtotal)}</dd>
-              </div>
-              {discountBasisPoints !== null && discountBasisPoints > 0 ? (
-                <div className="flex items-center justify-between text-amber-700">
-                  <dt>Estimated discount</dt>
-                  <dd className="font-medium">−{formatTaka(previewDiscount)}</dd>
-                </div>
-              ) : null}
               <div className="flex items-center justify-between border-t border-slate-200 pt-3">
                 <dt className="font-semibold text-slate-900">Estimated payable</dt>
-                <dd className="text-lg font-bold text-slate-900">{formatTaka(previewPayable)}</dd>
+                <dd className="text-lg font-bold text-slate-900">{formatTaka(previewTotalPayable)}</dd>
               </div>
+              <p className="text-xs text-slate-500">
+                Fees {formatTaka(previewTotalFee)} · discount {formatTaka(previewTotalDiscount)} (preview)
+              </p>
             </dl>
           )}
           <p className="mt-4 text-xs leading-relaxed text-slate-500">
-            Preview only. The server snapshots course fees at enrollment and
-            returns the authoritative totals, which are shown after submission.
+            Preview only. The server snapshots each course’s fee/discount/payable at
+            admission and returns the authoritative totals, shown after submission.
           </p>
         </aside>
       </div>

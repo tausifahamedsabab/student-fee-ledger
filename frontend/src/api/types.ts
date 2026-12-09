@@ -1,14 +1,14 @@
 /**
  * Shared API contract types — mirror the backend DTOs in
- * `backend/src/Ledger.Api/Contracts/` (the backend is the source of truth).
+ * `backend/src/Ledger.Api/Contracts/` and the required database schema
+ * (backend is the source of truth).
  *
- * Money rule (project-wide): every money field is whole Taka (backend
- * `long`/`bigint`, serialized as a JSON integer). Never use floating-point
- * arithmetic for money. `discountPercent` is a `decimal` percentage
- * (0–100) on the backend, exchanged as a JSON number.
- *
- * Timestamps are ISO instants in UTC (`timestamptz`); display them in
- * Asia/Dhaka via `utils/dhakaTime.ts`.
+ * Money rule: every money field is whole Taka (backend `long`/`bigint`,
+ * serialized as a JSON integer). `discountPercent` is a backend `decimal`
+ * percentage (0–100, NUMERIC(5,2)). Timestamps are UTC instants; display
+ * in Asia/Dhaka via `utils/dhakaTime.ts`. Fees/discounts/payables and
+ * balances are server-computed snapshots — never recalculate them here
+ * (the admission screen shows a labelled preview only).
  */
 
 import type { Taka } from '../utils/money';
@@ -27,184 +27,142 @@ export interface ProblemDetails {
 }
 
 // ---------------------------------------------------------------------------
-// Branches & courses
+// Branches, programs & courses
 // ---------------------------------------------------------------------------
 
 export interface Branch {
   id: string;
   name: string;
+  /** Exactly 3 characters (backend CHAR(3)). */
   code: string;
-  address: string | null;
-  isActive: boolean;
-  createdAtUtc: string;
-  updatedAtUtc: string;
 }
 
 export interface CreateBranchRequest {
   name: string;
   code: string;
-  address?: string | null;
+}
+
+export interface Program {
+  id: string;
+  name: string;
+  createdAtUtc: string;
+}
+
+export interface CreateProgramRequest {
+  name: string;
 }
 
 export interface Course {
   id: string;
-  branchId: string;
+  programId: string;
   name: string;
-  code: string;
-  description: string | null;
-  /** Whole Taka. */
+  /** Whole Taka (backend column `fee`). */
   feeAmount: Taka;
-  durationMonths: number | null;
-  isActive: boolean;
-  createdAtUtc: string;
-  updatedAtUtc: string;
 }
 
 export interface CreateCourseRequest {
-  branchId: string;
+  programId: string;
   name: string;
-  code: string;
   /** Whole Taka. */
   feeAmount: Taka;
-  description?: string | null;
-  durationMonths?: number | null;
 }
 
 // ---------------------------------------------------------------------------
-// Students, admissions & enrollments
+// Students & admissions
 // ---------------------------------------------------------------------------
 
 export interface Student {
   id: string;
+  name: string;
+  mobile: string;
+  programId: string;
   branchId: string;
-  fullName: string;
-  studentCode: string | null;
-  phone: string | null;
-  email: string | null;
-  isActive: boolean;
+  /** Decimal percentage 0–100. */
+  discountPercent: number;
+  /** Admission-time snapshotted totals, whole Taka. */
+  totalFee: Taka;
+  totalDiscount: Taka;
+  totalPayable: Taka;
   createdAtUtc: string;
-  updatedAtUtc: string;
 }
 
-export type EnrollmentStatus = 'Active' | 'Cancelled';
-
-export interface EnrollmentCourse {
-  id: string;
-  enrollmentId: string;
-  courseId: string;
-  /** Fee snapshotted at enrollment time, whole Taka. */
-  feeAmount: Taka;
-}
-
-export interface Enrollment {
+export interface StudentCourse {
   id: string;
   studentId: string;
-  branchId: string;
-  status: EnrollmentStatus;
-  /** Decimal percentage 0–100 (backend `decimal`). */
-  discountPercent: number;
-  enrolledAtUtc: string;
-  createdAtUtc: string;
-  updatedAtUtc: string;
-  totalFeeAmount: Taka;
+  courseId: string;
+  /** Snapshotted at admission. */
+  courseName: string;
+  feeAmount: Taka;
   discountAmount: Taka;
   payableAmount: Taka;
-  /** Null on plain enrollment reads; set on student-details reads. */
-  netPaidAmount: Taka | null;
-  /** Null on plain enrollment reads; negative means the student holds a credit. */
-  outstandingAmount: Taka | null;
-  courses: EnrollmentCourse[];
 }
 
 export interface StudentDetails {
   student: Student;
-  enrollments: Enrollment[];
+  courses: StudentCourse[];
+  /** SUM of non-reversed payments (server). */
+  netPaidAmount: Taka;
+  /** totalPayable − netPaidAmount (server; negative = credit). */
+  dueAmount: Taka;
 }
 
 export interface CreateAdmissionRequest {
   branchId: string;
-  fullName: string;
+  programId: string;
+  name: string;
+  mobile: string;
   courseIds: string[];
   discountPercent: number;
-  studentCode?: string | null;
-  phone?: string | null;
-  email?: string | null;
-  /** ISO instant in UTC; omit to use the server clock. */
-  enrolledAtUtc?: string;
 }
 
 export interface AdmissionResponse {
   student: Student;
-  enrollment: Enrollment;
-}
-
-export interface CreateEnrollmentRequest {
-  studentId: string;
-  branchId: string;
-  courseIds: string[];
-  discountPercent: number;
-  enrolledAtUtc?: string;
+  courses: StudentCourse[];
 }
 
 // ---------------------------------------------------------------------------
 // Payments & reversals
 // ---------------------------------------------------------------------------
 
-export type PaymentMethod = 'Cash' | 'BankTransfer' | 'MobileBanking' | 'Card' | 'Other';
-
 export interface PaymentReversal {
   id: string;
   paymentId: string;
-  /** Whole Taka; always equals the original payment amount (full reversal). */
-  amount: Taka;
   reason: string;
-  reversedBy: string;
   reversedAtUtc: string;
-  createdAtUtc: string;
+  idempotencyKey: string;
 }
 
 export interface Payment {
   id: string;
+  studentId: string;
   branchId: string;
-  enrollmentId: string;
-  /** Gapless per branch (backend counter table transaction). */
-  receiptNumber: number;
+  /** CHAR(10): 3-char branch code + 7-digit gapless sequence. */
+  receiptNo: string;
   amount: Taka;
-  method: PaymentMethod;
-  paidAtUtc: string;
-  receivedBy: string;
-  notes: string | null;
+  receivedAtUtc: string;
   createdAtUtc: string;
+  idempotencyKey: string;
   isReversed: boolean;
   reversal: PaymentReversal | null;
 }
 
 export interface CreatePaymentRequest {
-  enrollmentId: string;
+  studentId: string;
   branchId: string;
-  /** Whole Taka, must be > 0. */
+  /** Whole Taka, must be > 0 and <= outstanding due (validated by the server). */
   amount: Taka;
-  method: PaymentMethod;
-  receivedBy: string;
-  notes?: string | null;
-  /** ISO instant in UTC; omit to use the server clock. */
-  paidAtUtc?: string;
+  idempotencyKey: string;
+  receivedAtUtc?: string;
 }
 
 export interface CreateReversalRequest {
   reason: string;
-  reversedBy: string;
+  idempotencyKey: string;
 }
 
 // ---------------------------------------------------------------------------
 // Daily collection & paging
 // ---------------------------------------------------------------------------
-
-export interface DailyCollectionMethodTotal {
-  method: string;
-  amount: Taka;
-  count: number;
-}
 
 export interface DailyCollection {
   branchId: string;
@@ -217,7 +175,6 @@ export interface DailyCollection {
   postedCount: number;
   reversedCount: number;
   reversedAmount: Taka;
-  byMethod: DailyCollectionMethodTotal[];
   payments: Payment[];
 }
 

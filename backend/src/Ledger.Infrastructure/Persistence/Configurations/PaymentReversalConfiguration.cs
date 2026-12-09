@@ -8,8 +8,7 @@ public sealed class PaymentReversalConfiguration : IEntityTypeConfiguration<Paym
 {
     public void Configure(EntityTypeBuilder<PaymentReversal> builder)
     {
-        builder.ToTable("payment_reversals", t =>
-            t.HasCheckConstraint("ck_payment_reversals_amount", "\"amount\" > 0"));
+        builder.ToTable("payment_reversals");
         builder.HasKey(x => x.Id);
 
         builder.Property(x => x.Id)
@@ -18,32 +17,29 @@ public sealed class PaymentReversalConfiguration : IEntityTypeConfiguration<Paym
         builder.Property(x => x.PaymentId)
             .HasColumnName("payment_id")
             .IsRequired();
-        // Whole Taka: bigint (long).
-        builder.Property(x => x.Amount)
-            .HasColumnName("amount")
-            .HasColumnType("bigint")
-            .IsRequired();
         builder.Property(x => x.Reason)
             .HasColumnName("reason")
             .HasMaxLength(1000)
             .IsRequired();
-        builder.Property(x => x.ReversedBy)
-            .HasColumnName("reversed_by")
-            .HasMaxLength(200)
-            .IsRequired();
         builder.Property(x => x.ReversedAtUtc)
-            .HasColumnName("reversed_at_utc")
+            .HasColumnName("reversed_at")
             .HasColumnType("timestamptz")
             .IsRequired();
-        builder.Property(x => x.CreatedAtUtc)
-            .HasColumnName("created_at_utc")
-            .HasColumnType("timestamptz")
+        builder.Property(x => x.IdempotencyKey)
+            .HasColumnName("idempotency_key")
+            .HasMaxLength(100)
             .IsRequired();
 
-        // One reversal per payment at most (enforced by PostgreSQL).
+        // Required: payment_id UNIQUE (one reversal per payment) and
+        // idempotency_key UNIQUE; index on reversed_at.
         builder.HasIndex(x => x.PaymentId)
             .IsUnique()
             .HasDatabaseName("ux_payment_reversals_payment_id");
+        builder.HasIndex(x => x.IdempotencyKey)
+            .IsUnique()
+            .HasDatabaseName("ux_payment_reversals_idempotency_key");
+        builder.HasIndex(x => x.ReversedAtUtc)
+            .HasDatabaseName("ix_payment_reversals_reversed_at");
 
         builder.HasOne(x => x.Payment)
             .WithOne(x => x.Reversal)

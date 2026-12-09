@@ -9,8 +9,7 @@ public interface ICourseRepository
     Task AddAsync(Course course, CancellationToken cancellationToken = default);
 
     Task<(IReadOnlyList<Course> Items, int TotalCount)> ListAsync(
-        Guid? branchId,
-        bool? activeOnly,
+        Guid? programId,
         int skip,
         int take,
         CancellationToken cancellationToken = default);

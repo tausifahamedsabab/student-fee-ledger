@@ -11,16 +11,17 @@ public sealed class StudentsController(IStudentService students) : ControllerBas
     [HttpGet]
     public async Task<ActionResult<PagedResponse<StudentResponse>>> List(
         [FromQuery] Guid? branchId = null,
+        [FromQuery] Guid? programId = null,
         [FromQuery] string? search = null,
         [FromQuery] int? page = null,
         [FromQuery] int? pageSize = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await students.SearchAsync(branchId, search, page, pageSize, cancellationToken);
+        var result = await students.SearchAsync(branchId, programId, search, page, pageSize, cancellationToken);
         return Ok(PagedResponse<StudentResponse>.From(result, StudentResponse.From));
     }
 
-    /// <summary>Student with enrollments, snapshotted courses and per-enrollment balances.</summary>
+    /// <summary>Student with snapshotted courses, net paid and calculated due.</summary>
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<StudentDetailsResponse>> GetById(
         Guid id,

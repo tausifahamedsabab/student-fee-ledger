@@ -12,13 +12,13 @@ public class LedgerDbContext : DbContext
 
     public DbSet<Branch> Branches => Set<Branch>();
 
-    public DbSet<Student> Students => Set<Student>();
+    public DbSet<Program> Programs => Set<Program>();
 
     public DbSet<Course> Courses => Set<Course>();
 
-    public DbSet<Enrollment> Enrollments => Set<Enrollment>();
+    public DbSet<Student> Students => Set<Student>();
 
-    public DbSet<EnrollmentCourse> EnrollmentCourses => Set<EnrollmentCourse>();
+    public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
 
     public DbSet<Payment> Payments => Set<Payment>();
 

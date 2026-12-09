@@ -3,21 +3,14 @@ using Ledger.Domain.Entities;
 
 namespace Ledger.Application.Courses;
 
-public sealed record CreateCourseRequest(
-    Guid BranchId,
-    string Name,
-    string Code,
-    long FeeAmount,
-    string? Description = null,
-    int? DurationMonths = null);
+public sealed record CreateCourseRequest(Guid ProgramId, string Name, long FeeAmount);
 
 public interface ICourseService
 {
     Task<Course> CreateAsync(CreateCourseRequest request, CancellationToken cancellationToken = default);
 
     Task<PagedResult<Course>> ListAsync(
-        Guid? branchId = null,
-        bool? activeOnly = null,
+        Guid? programId = null,
         int? page = null,
         int? pageSize = null,
         CancellationToken cancellationToken = default);

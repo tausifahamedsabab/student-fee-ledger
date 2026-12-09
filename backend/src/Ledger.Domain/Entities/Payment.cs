@@ -1,41 +1,42 @@
 using Ledger.Domain.Common;
-using Ledger.Domain.Enums;
 
 namespace Ledger.Domain.Entities;
 
 /// <summary>
-/// An immutable payment record. Payments are never updated or deleted:
-/// corrections happen exclusively through <see cref="PaymentReversal"/>.
-/// There are deliberately no mutator methods and no public setters.
-/// <see cref="ReceiptNumber"/> is assigned by the transactional branch
-/// counter (see BranchReceiptCounter) inside the same database transaction
-/// as the insert — never from a PostgreSQL-generated value.
+/// Required schema: payments(id, student_id, branch_id, receipt_no
+/// CHAR(10) UNIQUE, amount BIGINT, received_at TIMESTAMPTZ, created_at,
+/// idempotency_key UNIQUE). Receipt numbers are gapless per branch: the
+/// branch prefix (3-char code) plus the zero-padded counter value (7
+/// digits) yields the 10-character receipt_no, allocated atomically with
+/// the insert (see BranchReceiptCounter) — never from a sequence.
+/// Payments are immutable: no mutators, no public setters; corrections
+/// are full <see cref="PaymentReversal"/> records only.
 /// </summary>
 public class Payment : Entity
 {
+    /// <summary>Receipt number length: 3-char branch code + 7-digit sequence.</summary>
+    public const int ReceiptNumberLength = 10;
+
+    public Guid StudentId { get; private set; }
+
     public Guid BranchId { get; private set; }
 
-    public Guid EnrollmentId { get; private set; }
-
-    /// <summary>Gapless receipt number, unique per branch.</summary>
-    public long ReceiptNumber { get; private set; }
+    /// <summary>Gapless per branch, globally unique. Exactly 10 characters.</summary>
+    public string ReceiptNo { get; private set; } = string.Empty;
 
     /// <summary>Amount in whole Taka.</summary>
     public long Amount { get; private set; }
 
-    public PaymentMethod Method { get; private set; }
-
-    public DateTimeOffset PaidAtUtc { get; private set; }
-
-    public string ReceivedBy { get; private set; } = string.Empty;
-
-    public string? Notes { get; private set; }
+    public DateTimeOffset ReceivedAtUtc { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
-    public virtual Branch Branch { get; private set; } = null!;
+    /// <summary>Client-supplied idempotency key; unique in the database.</summary>
+    public string IdempotencyKey { get; private set; } = string.Empty;
 
-    public virtual Enrollment Enrollment { get; private set; } = null!;
+    public virtual Student Student { get; private set; } = null!;
+
+    public virtual Branch Branch { get; private set; } = null!;
 
     public virtual PaymentReversal? Reversal { get; private set; }
 
@@ -47,36 +48,37 @@ public class Payment : Entity
 
     public Payment(
         Guid id,
+        Guid studentId,
         Guid branchId,
-        Guid enrollmentId,
-        long receiptNumber,
+        string receiptNo,
         long amount,
-        PaymentMethod method,
-        DateTimeOffset paidAtUtc,
-        string receivedBy,
-        string? notes = null,
+        DateTimeOffset receivedAtUtc,
+        string idempotencyKey,
         DateTimeOffset? createdAtUtc = null)
         : base(id)
     {
+        StudentId = Guard.RequireNotEmptyGuid(studentId, nameof(studentId));
         BranchId = Guard.RequireNotEmptyGuid(branchId, nameof(branchId));
-        EnrollmentId = Guard.RequireNotEmptyGuid(enrollmentId, nameof(enrollmentId));
-        Guard.RequireGreaterThanZero(receiptNumber, nameof(receiptNumber));
-        ReceiptNumber = receiptNumber;
+        ReceiptNo = Guard.RequireFixedLengthString(receiptNo, nameof(receiptNo), ReceiptNumberLength);
         Guard.RequireGreaterThanZero(amount, nameof(amount));
         Amount = amount;
-        if (!Enum.IsDefined(method))
+        ReceivedAtUtc = Guard.RequireUtc(receivedAtUtc, nameof(receivedAtUtc));
+        IdempotencyKey = Guard.RequireRequiredString(idempotencyKey, nameof(idempotencyKey), 100);
+        CreatedAtUtc = createdAtUtc is null
+            ? receivedAtUtc
+            : Guard.RequireUtc(createdAtUtc.Value, nameof(createdAtUtc));
+    }
+
+    /// <summary>Formats a branch code + counter value as a 10-char receipt number, e.g. "DHK0000041".</summary>
+    public static string FormatReceiptNo(string branchCode, long sequenceNumber)
+    {
+        var code = Guard.RequireFixedLengthString(branchCode, nameof(branchCode), 3).ToUpperInvariant();
+        if (sequenceNumber <= 0 || sequenceNumber > 9_999_999L)
         {
-            throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown payment method.");
+            throw new DomainException("Receipt sequence is out of range for a 10-character receipt number.");
         }
 
-        Method = method;
-        Guard.RequireUtc(paidAtUtc, nameof(paidAtUtc));
-        PaidAtUtc = paidAtUtc;
-        ReceivedBy = Guard.RequireRequiredString(receivedBy, nameof(receivedBy), 200);
-        Notes = Guard.OptionalString(notes, nameof(notes), 1000);
-        CreatedAtUtc = createdAtUtc is null
-            ? paidAtUtc
-            : Guard.RequireUtc(createdAtUtc.Value, nameof(createdAtUtc));
+        return $"{code}{sequenceNumber:D7}";
     }
 
     internal void AttachReversal(PaymentReversal reversal)

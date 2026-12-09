@@ -37,9 +37,9 @@ public sealed class ReceiptNumberAllocator : IReceiptNumberAllocator
         var receiptNumbers = await _context.Database
             .SqlQueryRaw<long>(
                 "UPDATE branch_receipt_counters " +
-                "SET last_receipt_number = last_receipt_number + 1, updated_at_utc = now() " +
+                "SET last_number = last_number + 1 " +
                 "WHERE branch_id = {0} " +
-                "RETURNING last_receipt_number AS value;",
+                "RETURNING last_number AS value;",
                 branchId)
             .ToListAsync(cancellationToken);
 

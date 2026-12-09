@@ -1,8 +1,7 @@
 /**
  * Service layer — the single integration point between pages and the API.
  * Every function calls the real backend (see `backend/src/Ledger.Api`).
- * Routes and DTO shapes mirror the backend controllers/contracts exactly;
- * there is no mock data anymore.
+ * Routes and DTO shapes mirror the backend controllers/contracts exactly.
  *
  * Money fields are whole-Taka integers end-to-end. Timestamps are UTC
  * instants; business dates (daily collection) are Asia/Dhaka dates sent
@@ -18,13 +17,13 @@ import type {
   CreateBranchRequest,
   CreateCourseRequest,
   CreatePaymentRequest,
+  CreateProgramRequest,
   CreateReversalRequest,
   DailyCollection,
-  Enrollment,
-  EnrollmentCourse,
   PagedResponse,
   Payment,
   PaymentReversal,
+  Program,
   Student,
   StudentDetails,
 } from './types';
@@ -35,18 +34,12 @@ export interface PageParams {
 }
 
 // ---------------------------------------------------------------------------
-// Branches
+// Branches & programs
 // ---------------------------------------------------------------------------
 
-export async function getBranches(
-  params: PageParams & { activeOnly?: boolean } = {},
-): Promise<PagedResponse<Branch>> {
+export async function getBranches(params: PageParams = {}): Promise<PagedResponse<Branch>> {
   return apiClient.get<PagedResponse<Branch>>(
-    withQuery('/branches', {
-      activeOnly: params.activeOnly,
-      page: params.page,
-      pageSize: params.pageSize ?? 100,
-    }),
+    withQuery('/branches', { page: params.page, pageSize: params.pageSize ?? 100 }),
   );
 }
 
@@ -54,17 +47,26 @@ export async function createBranch(request: CreateBranchRequest): Promise<Branch
   return apiClient.post<Branch>('/branches', request);
 }
 
+export async function getPrograms(params: PageParams = {}): Promise<PagedResponse<Program>> {
+  return apiClient.get<PagedResponse<Program>>(
+    withQuery('/programs', { page: params.page, pageSize: params.pageSize ?? 100 }),
+  );
+}
+
+export async function createProgram(request: CreateProgramRequest): Promise<Program> {
+  return apiClient.post<Program>('/programs', request);
+}
+
 // ---------------------------------------------------------------------------
 // Courses
 // ---------------------------------------------------------------------------
 
 export async function getCourses(
-  params: PageParams & { branchId?: string; activeOnly?: boolean } = {},
+  params: PageParams & { programId?: string } = {},
 ): Promise<PagedResponse<Course>> {
   return apiClient.get<PagedResponse<Course>>(
     withQuery('/courses', {
-      branchId: params.branchId,
-      activeOnly: params.activeOnly,
+      programId: params.programId,
       page: params.page,
       pageSize: params.pageSize ?? 100,
     }),
@@ -80,11 +82,12 @@ export async function createCourse(request: CreateCourseRequest): Promise<Course
 // ---------------------------------------------------------------------------
 
 export async function searchStudents(
-  params: PageParams & { branchId?: string; search?: string } = {},
+  params: PageParams & { branchId?: string; programId?: string; search?: string } = {},
 ): Promise<PagedResponse<Student>> {
   return apiClient.get<PagedResponse<Student>>(
     withQuery('/students', {
       branchId: params.branchId,
+      programId: params.programId,
       search: params.search?.trim() || undefined,
       page: params.page ?? 1,
       pageSize: params.pageSize ?? 20,
@@ -101,21 +104,6 @@ export async function admitStudent(request: CreateAdmissionRequest): Promise<Adm
 }
 
 // ---------------------------------------------------------------------------
-// Enrollments
-// ---------------------------------------------------------------------------
-
-export async function addEnrollmentCourse(
-  enrollmentId: string,
-  courseId: string,
-): Promise<EnrollmentCourse> {
-  return apiClient.post<EnrollmentCourse>(`/enrollments/${enrollmentId}/courses`, { courseId });
-}
-
-export async function cancelEnrollment(enrollmentId: string): Promise<Enrollment> {
-  return apiClient.post<Enrollment>(`/enrollments/${enrollmentId}/cancel`, {});
-}
-
-// ---------------------------------------------------------------------------
 // Payments & reversals
 // ---------------------------------------------------------------------------
 
@@ -123,8 +111,8 @@ export async function createPayment(request: CreatePaymentRequest): Promise<Paym
   return apiClient.post<Payment>('/payments', request);
 }
 
-export async function listPaymentsByEnrollment(enrollmentId: string): Promise<Payment[]> {
-  return apiClient.get<Payment[]>(withQuery('/payments', { enrollmentId }));
+export async function listPaymentsByStudent(studentId: string): Promise<Payment[]> {
+  return apiClient.get<Payment[]>(withQuery('/payments', { studentId }));
 }
 
 export async function reversePayment(

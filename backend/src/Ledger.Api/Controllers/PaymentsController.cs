@@ -9,44 +9,46 @@ namespace Ledger.Api.Controllers;
 public sealed class PaymentsController(IPaymentService payments) : ControllerBase
 {
     /// <summary>
-    /// Records a payment. The gapless receipt number is allocated by the
-    /// transactional branch counter inside the same database transaction as
-    /// the insert (see PaymentService) — never by a database sequence.
+    /// Records a payment. The gapless receipt number is allocated from the
+    /// branch counter inside the same transaction as the insert; the amount
+    /// is validated against the calculated due under a student-row lock.
+    /// Replaying the same idempotency key returns the original payment (200).
     /// </summary>
     [HttpPost]
     public async Task<ActionResult<PaymentResponse>> Create(
         [FromBody] CreatePaymentRequest request,
         CancellationToken cancellationToken)
     {
-        var payment = await payments.RecordPaymentAsync(
+        var result = await payments.RecordPaymentAsync(
             new RecordPaymentRequest(
-                request.EnrollmentId,
+                request.StudentId,
                 request.BranchId,
                 request.Amount,
-                request.Method,
-                request.ReceivedBy,
-                request.Notes,
-                request.PaidAtUtc),
+                request.IdempotencyKey,
+                request.ReceivedAtUtc),
             cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = payment.Id }, PaymentResponse.From(payment));
+
+        return result.IsNew
+            ? CreatedAtAction(nameof(GetById), new { id = result.Payment.Id }, PaymentResponse.From(result.Payment))
+            : Ok(PaymentResponse.From(result.Payment));
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<PaymentResponse>>> ListByEnrollment(
-        [FromQuery] Guid? enrollmentId = null,
+    public async Task<ActionResult<IReadOnlyList<PaymentResponse>>> ListByStudent(
+        [FromQuery] Guid? studentId = null,
         CancellationToken cancellationToken = default)
     {
-        if (!enrollmentId.HasValue || enrollmentId.Value == Guid.Empty)
+        if (!studentId.HasValue || studentId.Value == Guid.Empty)
         {
             return BadRequest(new ValidationProblemDetails(
-                new Dictionary<string, string[]> { ["enrollmentId"] = ["enrollmentId is required."] })
+                new Dictionary<string, string[]> { ["studentId"] = ["studentId is required."] })
             {
                 Title = "Validation failed",
                 Status = StatusCodes.Status400BadRequest,
             });
         }
 
-        var result = await payments.ListByEnrollmentAsync(enrollmentId.Value, cancellationToken);
+        var result = await payments.ListByStudentAsync(studentId.Value, cancellationToken);
         return Ok(result.Select(PaymentResponse.From).ToList());
     }
 
@@ -60,8 +62,8 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
     }
 
     /// <summary>
-    /// Fully reverses a payment. The original payment row is never modified
-    /// or deleted; the reversal is a separate immutable record.
+    /// Fully reverses a payment (idempotent by key; replay returns the
+    /// original reversal with 200). The original row is never modified.
     /// </summary>
     [HttpPost("{id:guid}/reversals")]
     public async Task<ActionResult<PaymentReversalResponse>> CreateReversal(
@@ -69,12 +71,12 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
         [FromBody] CreateReversalRequest request,
         CancellationToken cancellationToken)
     {
-        var reversal = await payments.ReversePaymentAsync(
-            new ReversePaymentRequest(id, request.Reason, request.ReversedBy),
+        var result = await payments.ReversePaymentAsync(
+            new ReversePaymentRequest(id, request.Reason, request.IdempotencyKey),
             cancellationToken);
-        return CreatedAtAction(
-            nameof(GetById),
-            new { id },
-            PaymentReversalResponse.From(reversal));
+
+        return result.IsNew
+            ? CreatedAtAction(nameof(GetById), new { id }, PaymentReversalResponse.From(result.Reversal))
+            : Ok(PaymentReversalResponse.From(result.Reversal));
     }
 }

@@ -1,29 +1,45 @@
 using Ledger.Domain.Common;
+using Ledger.Domain.Services;
 
 namespace Ledger.Domain.Entities;
 
+/// <summary>
+/// Required schema: students(id, name, mobile, program_id, branch_id,
+/// discount_percent NUMERIC(5,2), total_fee, total_discount, total_payable,
+/// created_at). Totals are admission-time snapshots equal to the sums of
+/// the student's StudentCourse lines. Due is NOT stored — it is calculated
+/// as TotalPayable − SUM(non-reversed payments) (see <see cref="GetDueAmount"/>).
+/// </summary>
 public class Student : Entity
 {
+    private readonly List<StudentCourse> _studentCourses = new();
+
+    public string Name { get; private set; } = string.Empty;
+
+    public string Mobile { get; private set; } = string.Empty;
+
+    public Guid ProgramId { get; private set; }
+
     public Guid BranchId { get; private set; }
 
-    public string FullName { get; private set; } = string.Empty;
+    /// <summary>Discount percentage 0–100 (decimal/NUMERIC(5,2), never floating-point).</summary>
+    public decimal DiscountPercent { get; private set; }
 
-    /// <summary>Optional branch-local student code; unique within the branch when present.</summary>
-    public string? StudentCode { get; private set; }
+    public long TotalFee { get; private set; }
 
-    public string? Phone { get; private set; }
+    public long TotalDiscount { get; private set; }
 
-    public string? Email { get; private set; }
-
-    public bool IsActive { get; private set; }
+    public long TotalPayable { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
-    public DateTimeOffset UpdatedAtUtc { get; private set; }
-
     public virtual Branch Branch { get; private set; } = null!;
 
-    public virtual ICollection<Enrollment> Enrollments { get; private set; } = new List<Enrollment>();
+    public virtual Program Program { get; private set; } = null!;
+
+    public IReadOnlyCollection<StudentCourse> StudentCourses => _studentCourses;
+
+    public virtual ICollection<Payment> Payments { get; private set; } = new List<Payment>();
 
     private Student()
     {
@@ -32,60 +48,99 @@ public class Student : Entity
     public Student(
         Guid id,
         Guid branchId,
-        string fullName,
-        DateTimeOffset createdAtUtc,
-        string? studentCode = null,
-        string? phone = null,
-        string? email = null)
+        Guid programId,
+        string name,
+        string mobile,
+        decimal discountPercent,
+        long totalFee,
+        long totalDiscount,
+        long totalPayable,
+        DateTimeOffset createdAtUtc)
         : base(id)
     {
         BranchId = Guard.RequireNotEmptyGuid(branchId, nameof(branchId));
-        FullName = Guard.RequireRequiredString(fullName, nameof(fullName), 200);
-        StudentCode = Guard.OptionalString(studentCode, nameof(studentCode), 50);
-        Phone = Guard.OptionalString(phone, nameof(phone), 30);
-        Email = ValidateEmail(email);
-        Guard.RequireUtc(createdAtUtc, nameof(createdAtUtc));
-        CreatedAtUtc = createdAtUtc;
-        UpdatedAtUtc = createdAtUtc;
-        IsActive = true;
-    }
-
-    public static Student Create(
-        Guid branchId,
-        string fullName,
-        DateTimeOffset createdAtUtc,
-        string? studentCode = null,
-        string? phone = null,
-        string? email = null)
-        => new(Guid.NewGuid(), branchId, fullName, createdAtUtc, studentCode, phone, email);
-
-    public void Deactivate(DateTimeOffset updatedAtUtc)
-    {
-        IsActive = false;
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
-    }
-
-    public void Activate(DateTimeOffset updatedAtUtc)
-    {
-        IsActive = true;
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
-    }
-
-    public void UpdateContact(string? phone, string? email, DateTimeOffset updatedAtUtc)
-    {
-        Phone = Guard.OptionalString(phone, nameof(phone), 30);
-        Email = ValidateEmail(email);
-        UpdatedAtUtc = Guard.RequireUtc(updatedAtUtc, nameof(updatedAtUtc));
-    }
-
-    private static string? ValidateEmail(string? email)
-    {
-        var value = Guard.OptionalString(email, nameof(email), 256);
-        if (value is not null && !value.Contains('@'))
+        ProgramId = Guard.RequireNotEmptyGuid(programId, nameof(programId));
+        Name = Guard.RequireRequiredString(name, nameof(name), 200);
+        Mobile = Guard.RequireRequiredString(mobile, nameof(mobile), 30);
+        FeeCalculator.ValidateDiscountPercent(discountPercent);
+        DiscountPercent = discountPercent;
+        Guard.RequireGreaterThanOrEqualToZero(totalFee, nameof(totalFee));
+        Guard.RequireGreaterThanOrEqualToZero(totalDiscount, nameof(totalDiscount));
+        Guard.RequireGreaterThanOrEqualToZero(totalPayable, nameof(totalPayable));
+        if (checked(totalFee - totalDiscount) != totalPayable)
         {
-            throw new ArgumentException("Email must contain '@'.", nameof(email));
+            throw new DomainException("Student total payable must equal total fee minus total discount.");
         }
 
-        return value;
+        TotalFee = totalFee;
+        TotalDiscount = totalDiscount;
+        TotalPayable = totalPayable;
+        CreatedAtUtc = Guard.RequireUtc(createdAtUtc, nameof(createdAtUtc));
+    }
+
+    /// <summary>
+    /// Admission factory: snapshots each course's name/fee and computes the
+    /// per-course discount (AwayFromZero) and student totals. All courses
+    /// must belong to the student's program and appear at most once.
+    /// </summary>
+    public static Student Admit(
+        Guid branchId,
+        Guid programId,
+        string name,
+        string mobile,
+        decimal discountPercent,
+        IReadOnlyList<Course> courses,
+        DateTimeOffset createdAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(courses);
+        Guard.RequireNotEmptyGuid(branchId, nameof(branchId));
+        Guard.RequireNotEmptyGuid(programId, nameof(programId));
+        FeeCalculator.ValidateDiscountPercent(discountPercent);
+        if (courses.Count == 0)
+        {
+            throw new DomainException("Admission requires at least one course.");
+        }
+
+        if (courses.Select(c => c.Id).Distinct().Count() != courses.Count)
+        {
+            throw new DomainException("A course can appear at most once per student.");
+        }
+
+        if (courses.Any(c => c.ProgramId != programId))
+        {
+            throw new DomainException("A course from another program cannot be admitted for this student.");
+        }
+
+        var studentId = Guid.NewGuid();
+        var student = new Student(
+            studentId, branchId, programId, name, mobile, discountPercent, 0L, 0L, 0L, createdAtUtc);
+
+        long totalFee = 0;
+        long totalDiscount = 0;
+        long totalPayable = 0;
+        foreach (var course in courses)
+        {
+            var line = StudentCourse.FromCourse(studentId, course, discountPercent);
+            student._studentCourses.Add(line);
+            totalFee = checked(totalFee + line.FeeAmount);
+            totalDiscount = checked(totalDiscount + line.DiscountAmount);
+            totalPayable = checked(totalPayable + line.PayableAmount);
+        }
+
+        student.TotalFee = totalFee;
+        student.TotalDiscount = totalDiscount;
+        student.TotalPayable = totalPayable;
+        return student;
+    }
+
+    /// <summary>
+    /// Due after net payments (payments minus reversals, supplied by the
+    /// caller from the database inside the payment transaction).
+    /// A negative result means the student holds a credit (overpaid).
+    /// </summary>
+    public long GetDueAmount(long netPaidAmount)
+    {
+        Guard.RequireGreaterThanOrEqualToZero(netPaidAmount, nameof(netPaidAmount));
+        return checked(TotalPayable - netPaidAmount);
     }
 }

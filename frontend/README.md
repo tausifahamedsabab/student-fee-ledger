@@ -58,14 +58,15 @@ the backend's `CORS_ALLOWED_ORIGINS` to your Vercel origin. See the root
 `backend/src/Ledger.Api/Contracts/` exactly, and `src/api/services.ts` calls:
 
 ```
-GET  /branches?page=&pageSize=&activeOnly=        POST /branches
-GET  /courses?branchId=&page=&pageSize=           POST /courses
-POST /admissions                                  (student + enrollment atomically)
-GET  /students?branchId=&search=&page=&pageSize=  GET /students/{id} (details + balances)
-POST /enrollments                                 GET  /enrollments/{id}
-POST /enrollments/{id}/courses                    POST /enrollments/{id}/cancel
-POST /payments                                    GET  /payments/{id}
-GET  /payments?enrollmentId=                      POST /payments/{id}/reversals
+GET  /branches?page=&pageSize=                    POST /branches (code: exactly 3 chars)
+GET  /programs?page=&pageSize=                    POST /programs
+GET  /courses?programId=&page=&pageSize=          POST /courses
+POST /admissions                                  (snapshots courses + totals atomically)
+GET  /students?branchId=&programId=&search=&page=&pageSize=
+GET  /students/{id}                               (snapshotted courses, net paid, due)
+POST /payments                                    (amount + idempotencyKey; 200 on replay)
+GET  /payments?studentId=                         GET /payments/{id}
+POST /payments/{id}/reversals                     (reason + idempotencyKey; 200 on replay)
 GET  /reports/daily-collection?branchId=&date=YYYY-MM-DD   (Asia/Dhaka business day)
 ```
 
@@ -74,18 +75,19 @@ List responses use the backend paging envelope
 
 ## Pages & workflows
 
-- **Setup** — create/list branches, create/list courses for the selected
-  branch, select the active branch.
-- **Admission** — register a student, select courses, discount %; the
-  server snapshots fees and returns the authoritative breakdown/payable,
-  shown on success. (A clearly-labelled preview is shown before submit.)
+- **Setup** — create/list branches (3‑char codes), create/list programs,
+  create/list courses per program, select the active branch.
+- **Admission** — register a student (name, mobile, program, courses,
+  discount %); the server snapshots per‑course fee/discount/payable and
+  returns the authoritative totals, shown on success. (A clearly labelled
+  preview is shown before submit.)
 - **Students** — server search + pagination, row click opens details.
-- **Student Details** — profile, enrollments with snapshotted courses and
-  server balances (net paid / outstanding), payment history per enrollment,
-  **collect payment** (server issues the gapless receipt number), **full
-  payment reversal**, add course, cancel enrollment.
-- **Daily Collection** — pick a Dhaka business date; totals, counts and
-  per-method breakdown come from the server report (reversals excluded).
+- **Student Details** — profile, snapshotted courses, server balances
+  (net paid / due), payment history, **collect payment** (amount +
+  idempotency key; server issues the gapless `CHAR(10)` receipt number and
+  validates against the due), **full payment reversal** (idempotent).
+- **Daily Collection** — pick a Dhaka business date; totals and counts
+  come from the server report (reversals excluded and shown separately).
 
 All forms validate before submit, disable while submitting (no duplicate
 submissions), surface server field errors inline, and show success panels
