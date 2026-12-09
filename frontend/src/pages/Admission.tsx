@@ -8,6 +8,7 @@ import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { FormField } from '../components/FormField';
 import { inputClassName } from '../components/formClasses';
 import { PageContainer } from '../components/PageContainer';
+import { NoBranchEmptyState } from '../components/StateViews';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
@@ -174,7 +175,13 @@ export function Admission() {
     },
   ];
 
-  if (!selectedBranch) return null;
+  if (!selectedBranch) {
+    return (
+      <PageContainer title="Admission" description="Admit a new student.">
+        <NoBranchEmptyState />
+      </PageContainer>
+    );
+  }
 
   const busy = submitting || loadingPrograms || loadingCourses;
 

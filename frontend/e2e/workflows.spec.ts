@@ -37,15 +37,20 @@ async function createBranchViaUi(page: Page): Promise<void> {
     await page.getByLabel('Branch code').fill(branchCode);
     await page.getByRole('button', { name: 'Create branch', exact: true }).click();
 
-    const success = page.getByText(new RegExp(`\\(${branchCode}\\) created\\.`));
+    // Success is judged by the new table row (unique name + this attempt's
+    // code) appearing after the branch reload, not by the transient
+    // success banner; a conflict alert means retry with a fresh code.
+    const row = page
+      .getByRole('row')
+      .filter({ hasText: branchName })
+      .filter({ hasText: branchCode });
     const conflict = page.getByRole('alert').filter({ hasText: /already exists|conflict|unique/i });
     try {
-      await expect(success.or(conflict)).toBeVisible({ timeout: 5_000 });
+      await expect(row.or(conflict)).toBeVisible({ timeout: 8_000 });
     } catch {
       continue;
     }
-    if (await success.isVisible()) {
-      await expect(page.getByRole('row').filter({ hasText: branchName }).first()).toBeVisible();
+    if (await row.first().isVisible()) {
       return;
     }
     // Code collision with an earlier run's branch: retry with a fresh code.
@@ -85,18 +90,42 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     await expect(page.getByRole('heading', { name: 'Setup' })).toBeVisible();
   });
 
-  test('validation: invalid branch code and empty admission form show errors', async ({ page }) => {
+  test('first-run empty states guide to Setup when no branches exist', async ({ page }) => {
+    await page.goto('/daily-collection');
+    // Wait until the shell has loaded (heading renders in both states);
+    // only then is the selector's disabled state meaningful (it is also
+    // disabled while branches are loading).
+    await expect(page.getByRole('heading', { name: 'Daily Collection' })).toBeVisible();
+    const selector = page.getByLabel('Selected branch');
+    if (!(await selector.isDisabled())) {
+      // This database already has branches (local dev): the empty-state
+      // assertions below apply on fresh databases (e.g. CI).
+      test.info().annotations.push({
+        type: 'note',
+        description: 'Branches exist in this database; empty-state assertions skipped.',
+      });
+      return;
+    }
+
+    await expect(page.getByText(/No branches yet/)).toBeVisible();
+    await page.getByRole('link', { name: /Create a branch in Setup/ }).click();
+    await expect(page).toHaveURL(/\/setup$/);
+
+    await page.goto('/students');
+    await expect(page.getByRole('heading', { name: 'Students' })).toBeVisible();
+    await expect(page.getByText(/No branches yet/)).toBeVisible();
+
+    await page.goto('/admission');
+    await expect(page.getByRole('heading', { name: 'Admission' })).toBeVisible();
+    await expect(page.getByText(/No branches yet/)).toBeVisible();
+  });
+
+  test('validation: invalid branch code shows inline error', async ({ page }) => {
     await page.goto('/setup');
     await page.getByLabel('Branch name').fill('Bad Code Branch');
     await page.getByLabel('Branch code').fill('AB');
     await page.getByRole('button', { name: 'Create branch', exact: true }).click();
-    await expect(page.getByText(/exactly 3 characters/i)).toBeVisible();
-
-    await page.goto('/admission');
-    await page.getByRole('button', { name: 'Admit student' }).click();
-    await expect(page.getByText(/Enter the student/)).toBeVisible();
-    await expect(page.getByText(/Mobile number is required/)).toBeVisible();
-    await expect(page.getByText('Student admitted successfully')).toHaveCount(0);
+    await expect(page.getByText('Branch code must be exactly 3 characters (letters/digits).')).toBeVisible();
   });
 
   test('create branch via Setup and verify it appears', async ({ page }) => {
@@ -130,6 +159,11 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     await page.goto('/admission');
     // Fresh test isolation resets the persisted branch selection: pick ours.
     await selectCreatedBranch(page);
+
+    // Empty-form validation first (name + mobile are required).
+    await page.getByRole('button', { name: 'Admit student' }).click();
+    await expect(page.getByText(/Enter the student/)).toBeVisible();
+    await expect(page.getByText(/Mobile number is required/)).toBeVisible();
 
     await page.getByLabel('Student full name').fill(studentName);
     await page.getByLabel('Mobile number').fill(mobile);

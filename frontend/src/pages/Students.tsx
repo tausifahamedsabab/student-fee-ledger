@@ -5,6 +5,7 @@ import { getPrograms, searchStudents } from '../api/services';
 import type { PagedResponse, Student } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { PageContainer } from '../components/PageContainer';
+import { NoBranchEmptyState } from '../components/StateViews';
 import { StatCard } from '../components/StatCard';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
@@ -58,7 +59,13 @@ export function Students() {
     setPage(1);
   };
 
-  if (!selectedBranch) return null;
+  if (!selectedBranch) {
+    return (
+      <PageContainer title="Students" description="Student directory and fee balances.">
+        <NoBranchEmptyState />
+      </PageContainer>
+    );
+  }
 
   const columns: DataTableColumn<Student>[] = [
     {

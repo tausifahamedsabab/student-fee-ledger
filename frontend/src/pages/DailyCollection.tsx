@@ -4,7 +4,7 @@ import { getDailyCollection } from '../api/services';
 import type { Payment } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { PageContainer } from '../components/PageContainer';
-import { InfoBanner } from '../components/StateViews';
+import { InfoBanner, NoBranchEmptyState } from '../components/StateViews';
 import { StatCard } from '../components/StatCard';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
@@ -31,7 +31,13 @@ export function DailyCollection() {
 
   const { data: report, loading, error, reload } = useAsyncData(fetchReport);
 
-  if (!selectedBranch) return null;
+  if (!selectedBranch) {
+    return (
+      <PageContainer title="Daily Collection" description="Daily receipts by Dhaka business day.">
+        <NoBranchEmptyState />
+      </PageContainer>
+    );
+  }
 
   const columns: DataTableColumn<Payment>[] = [
     {

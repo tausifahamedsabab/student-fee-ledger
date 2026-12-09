@@ -1,5 +1,6 @@
-import { AlertTriangle, Inbox, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Building, Inbox, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 interface EmptyStateProps {
   title: string;
@@ -18,6 +19,35 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
         <p className="mt-1 max-w-sm text-sm text-slate-500">{description}</p>
       ) : null}
       {action ? <div className="mt-4">{action}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * First-run empty state shown on branch-scoped pages when no branches
+ * exist yet (fresh database): explains the situation and links to Setup,
+ * where the first branch is created. Never render a blank page instead.
+ */
+export function NoBranchEmptyState() {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-col items-center px-6 py-12 text-center">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-500">
+          <Building className="h-6 w-6" aria-hidden="true" />
+        </span>
+        <h3 className="mt-4 text-sm font-semibold text-slate-800">No branches yet</h3>
+        <p className="mt-1 max-w-sm text-sm text-slate-500">
+          This workspace has no branches. Create your first branch in Setup to
+          start admitting students and collecting fees.
+        </p>
+        <Link
+          to="/setup"
+          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500"
+        >
+          Create a branch in Setup
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+      </div>
     </div>
   );
 }
