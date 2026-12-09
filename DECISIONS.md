@@ -218,3 +218,13 @@ List responses use the envelope
     details add a payment-history projection (received_at desc, id desc;
     branch name, reversal reason/timestamp) alongside the existing
     snapshot/totals fields, which remain for frontend compatibility.
+23. **CI failure fixes (B3/B4 runs):** (a) Concurrent duplicate reversals:
+    if the loser reads the payment after the winner committed (so the
+    in-transaction key pre-check missed), `ReversePaymentAsync` re-looks
+    up the reversal by its idempotency key and replays the winner instead
+    of surfacing "already been reversed" — covered by deterministic unit
+    regression tests plus the live concurrency suite. (b) The E2E helper
+    now generates three‑digit numeric branch codes (letters were rejected
+    by the B3 validation), and the Setup program form collects a required
+    first course (name + positive fee) to match the B3 `POST /programs`
+    contract — program creation from the UI again works end‑to‑end.

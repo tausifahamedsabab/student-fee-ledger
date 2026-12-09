@@ -55,6 +55,8 @@ export function Setup() {
   const [creatingBranch, setCreatingBranch] = useState(false);
 
   const [programName, setProgramName] = useState('');
+  const [programFirstCourseName, setProgramFirstCourseName] = useState('');
+  const [programFirstCourseFee, setProgramFirstCourseFee] = useState('');
   const [programErrors, setProgramErrors] = useState<Record<string, string>>({});
   const [programSubmitError, setProgramSubmitError] = useState<string | null>(null);
   const [creatingProgram, setCreatingProgram] = useState(false);
@@ -100,18 +102,29 @@ export function Setup() {
   const handleCreateProgram = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (creatingProgram) return;
-    if (!programName.trim()) {
-      setProgramErrors({ name: 'Program name is required.' });
+    const errors: Record<string, string> = {};
+    if (!programName.trim()) errors.name = 'Program name is required.';
+    if (!programFirstCourseName.trim()) errors.firstCourseName = 'First course name is required.';
+    const firstCourseFee = parseTakaInput(programFirstCourseFee);
+    if (firstCourseFee === null || firstCourseFee <= 0) {
+      errors.firstCourseFee = 'Enter a positive whole-Taka fee.';
+    }
+    setProgramErrors(errors);
+    if (errors.name || errors.firstCourseName || errors.firstCourseFee || firstCourseFee === null) {
       return;
     }
-    setProgramErrors({});
     setProgramSubmitError(null);
     setCreatingProgram(true);
     try {
-      const created = await createProgram({ name: programName.trim() });
+      const created = await createProgram({
+        name: programName.trim(),
+        courses: [{ name: programFirstCourseName.trim(), fee: firstCourseFee }],
+      });
       setProgramsData((current) => (current ? [...current, created] : [created]));
       setSelectedProgramId(created.id);
       setProgramName('');
+      setProgramFirstCourseName('');
+      setProgramFirstCourseFee('');
     } catch (submitError) {
       if (isApiProblemError(submitError)) {
         setProgramErrors((current) => ({ ...current, ...mapServerFieldErrors(submitError) }));
@@ -315,9 +328,15 @@ export function Setup() {
           {programSubmitError ? (
             <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{programSubmitError}</p>
           ) : null}
-          <div className="mt-4 max-w-md">
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <FormField label="Program name" htmlFor="program-name" required error={programErrors.name}>
               <input id="program-name" type="text" value={programName} onChange={(e) => setProgramName(e.target.value)} placeholder="e.g. Class 6" className={inputClassName(programErrors.name)} />
+            </FormField>
+            <FormField label="First course name" htmlFor="program-first-course-name" required error={programErrors.firstCourseName} hint="A program needs at least one course">
+              <input id="program-first-course-name" type="text" value={programFirstCourseName} onChange={(e) => setProgramFirstCourseName(e.target.value)} placeholder="e.g. Mathematics" className={inputClassName(programErrors.firstCourseName)} />
+            </FormField>
+            <FormField label="First course fee (Taka)" htmlFor="program-first-course-fee" required error={programErrors.firstCourseFee} hint="Whole Taka, greater than 0">
+              <input id="program-first-course-fee" type="text" inputMode="numeric" value={programFirstCourseFee} onChange={(e) => setProgramFirstCourseFee(e.target.value)} placeholder="e.g. 2500" className={inputClassName(programErrors.firstCourseFee)} />
             </FormField>
           </div>
           <button type="submit" disabled={creatingProgram} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60">

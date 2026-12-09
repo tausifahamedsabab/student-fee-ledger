@@ -48,8 +48,16 @@ export interface Program {
   createdAtUtc: string;
 }
 
+export interface CreateProgramCourseRequest {
+  name: string;
+  /** JSON field `fee` on the backend; whole Taka, must be positive. */
+  fee: number;
+}
+
 export interface CreateProgramRequest {
   name: string;
+  /** At least one course is required by the API. */
+  courses: CreateProgramCourseRequest[];
 }
 
 export interface Course {

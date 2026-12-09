@@ -121,8 +121,23 @@ public class PaymentServiceTests
         public Task<Payment?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.Values.FirstOrDefault(p => p.IdempotencyKey == idempotencyKey));
 
+        /// <summary>
+        /// When true, the first idempotency-key lookup misses (simulating a
+        /// concurrent winner that has not committed yet); later lookups see it.
+        /// </summary>
+        public bool HideReversalOnFirstLookup { get; set; }
+        public int ReversalKeyLookupCount { get; private set; }
+
         public Task<PaymentReversal?> GetReversalByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
-            => Task.FromResult(Reversals.FirstOrDefault(r => r.IdempotencyKey == idempotencyKey));
+        {
+            ReversalKeyLookupCount++;
+            if (HideReversalOnFirstLookup && ReversalKeyLookupCount == 1)
+            {
+                return Task.FromResult<PaymentReversal?>(null);
+            }
+
+            return Task.FromResult(Reversals.FirstOrDefault(r => r.IdempotencyKey == idempotencyKey));
+        }
 
         public Task AddAsync(Payment payment, CancellationToken cancellationToken = default)
         {
@@ -349,6 +364,60 @@ public class PaymentServiceTests
             new ReversePaymentRequest(payment.Id, "First reversal", Guid.NewGuid().ToString()));
         await Assert.ThrowsAsync<DomainException>(() => fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "Second reversal attempt", Guid.NewGuid().ToString())));
+
+        Assert.Single(fixture.Payments.Reversals);
+    }
+
+    [Fact]
+    public async Task ReversePayment_ConcurrentDuplicateWinnerCommittedAfterPreCheck_ReplaysWinner()
+    {
+        // Regression test for the CI failure in run 48388711397: the loser
+        // passes the idempotency pre-check (winner not yet committed), then
+        // loads the payment AFTER the winner committed. The service must
+        // look the reversal up again by key and replay it, not reject with
+        // "already been reversed".
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+        var payment = new Payment(
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000009", 6000L, Now, Guid.NewGuid().ToString());
+        fixture.Payments.Payments[payment.Id] = payment;
+
+        // Winner reverses (in the fake's store) with the shared key.
+        var sharedKey = Guid.NewGuid().ToString();
+        var winner = PaymentReversal.CreateForPayment(payment, "Winner reversal", sharedKey, Now);
+        fixture.Payments.Reversals.Add(winner);
+
+        // ...but the loser's first key lookup misses it (winner not yet
+        // visible), exactly the interleaving that failed in CI.
+        fixture.Payments.HideReversalOnFirstLookup = true;
+
+        var result = await fixture.Service.ReversePaymentAsync(
+            new ReversePaymentRequest(payment.Id, "Loser reversal", sharedKey));
+
+        Assert.False(result.IsNew);
+        Assert.Equal(winner.Id, result.Reversal.Id);
+        Assert.Single(fixture.Payments.Reversals);
+        Assert.True(fixture.Payments.ReversalKeyLookupCount >= 2);
+    }
+
+    [Fact]
+    public async Task ReversePayment_RacedByDifferentKey_StillRejectsAlreadyReversed()
+    {
+        // Same interleaving, but the winner used a DIFFERENT key: the loser
+        // must still be rejected as already-reversed (not replayed).
+        var fixture = new Fixture();
+        var student = fixture.AddStudent();
+        var payment = new Payment(
+            Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000010", 6000L, Now, Guid.NewGuid().ToString());
+        fixture.Payments.Payments[payment.Id] = payment;
+
+        var winner = PaymentReversal.CreateForPayment(
+            payment, "Winner reversal", Guid.NewGuid().ToString(), Now);
+        fixture.Payments.Reversals.Add(winner);
+        fixture.Payments.HideReversalOnFirstLookup = true;
+
+        await Assert.ThrowsAsync<Ledger.Domain.Common.DomainException>(() => fixture.Service.ReversePaymentAsync(
+            new ReversePaymentRequest(payment.Id, "Loser reversal", Guid.NewGuid().ToString())));
 
         Assert.Single(fixture.Payments.Reversals);
     }

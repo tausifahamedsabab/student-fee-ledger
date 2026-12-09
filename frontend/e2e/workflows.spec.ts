@@ -24,8 +24,13 @@ let paymentId = '';
 let receiptNo = '';
 
 function randomBranchCode(): string {
-  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  return Array.from({ length: 3 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
+  // The API requires exactly three numeric digits (leading zeroes allowed,
+  // e.g. "007"); letters are rejected with a 400 validation ProblemDetails.
+  const code = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+  if (!/^[0-9]{3}$/.test(code)) {
+    throw new Error(`randomBranchCode produced an invalid branch code: ${code}`);
+  }
+  return code;
 }
 
 async function createBranchViaUi(page: Page): Promise<void> {
@@ -45,17 +50,31 @@ async function createBranchViaUi(page: Page): Promise<void> {
       .filter({ hasText: branchName })
       .filter({ hasText: branchCode });
     const conflict = page.getByRole('alert').filter({ hasText: /already exists|conflict|unique/i });
+    // A 400 validation reply ("Code must be exactly 3 numeric digits.") is
+    // rendered both as the inline field error and the submit alert. Our
+    // generated codes always satisfy it, so seeing it means the client/server
+    // contract drifted: fail fast with the real message instead of retrying
+    // and masking the genuine failure behind a timeout.
+    const validation = page
+      .getByRole('alert')
+      .filter({ hasText: /Code must be exactly 3 numeric digits/i });
     try {
-      await expect(row.or(conflict)).toBeVisible({ timeout: 8_000 });
+      await expect(row.or(conflict).or(validation)).toBeVisible({ timeout: 8_000 });
     } catch {
       continue;
+    }
+    if (await validation.first().isVisible()) {
+      throw new Error(
+        `Branch creation rejected by API validation for code "${branchCode}": ` +
+          (await validation.first().textContent()),
+      );
     }
     if (await row.first().isVisible()) {
       return;
     }
     // Code collision with an earlier run's branch: retry with a fresh code.
   }
-  throw new Error('Could not create a branch with a unique 3-char code');
+  throw new Error('Could not create a branch with a unique 3-digit code');
 }
 
 async function selectCreatedBranch(page: Page): Promise<void> {
@@ -72,6 +91,12 @@ function takaTodayDhaka(): string {
 }
 
 test.describe.serial('Student Fee Ledger critical workflows', () => {
+  test('randomBranchCode always produces exactly three numeric digits', () => {
+    for (let i = 0; i < 1000; i++) {
+      expect(randomBranchCode()).toMatch(/^[0-9]{3}$/);
+    }
+  });
+
   test('app loads, redirects to Daily Collection, and navigation works', async ({ page }) => {
     await page.goto('/');
     await expect(page).toHaveURL(/\/daily-collection$/);
@@ -140,18 +165,17 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     await page.goto('/setup');
 
     await page.getByLabel('Program name').fill(programName);
+    await page.getByLabel('First course name').fill(courseMathName);
+    await page.getByLabel('First course fee (Taka)').fill('2500');
     await page.getByRole('button', { name: 'Create program', exact: true }).click();
     await expect(page.getByText(programName).first()).toBeVisible();
-
-    await page.getByLabel('Course name').fill(courseMathName);
-    await page.getByLabel('Fee amount (Taka)').fill('2500');
-    await page.getByRole('button', { name: 'Add course', exact: true }).click();
-    await expect(page.getByText(/added at ৳2,500/)).toBeVisible();
+    // The first course was created together with the program.
     await expect(page.getByText(courseMathName).first()).toBeVisible();
 
-    await page.getByLabel('Course name').fill(courseScienceName);
-    await page.getByLabel('Fee amount (Taka)').fill('1500');
+    await page.getByRole('textbox', { name: 'Course name', exact: true }).fill(courseScienceName);
+    await page.getByRole('textbox', { name: 'Fee amount (Taka)', exact: true }).fill('1500');
     await page.getByRole('button', { name: 'Add course', exact: true }).click();
+    await expect(page.getByText(/added at ৳1,500/)).toBeVisible();
     await expect(page.getByText(courseScienceName).first()).toBeVisible();
   });
 
