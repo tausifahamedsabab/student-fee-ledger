@@ -125,7 +125,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: backend/Dockerfile
+          file: backend/Ledger.Api/Dockerfile
           push: false
           tags: sfl-api:ci
           cache-from: type=gha

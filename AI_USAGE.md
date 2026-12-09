@@ -20,7 +20,7 @@ This file records what the AI did, how it was verified, and its limits.
    `InitialCreate` migration, and unit + live‑PostgreSQL integration tests.
 3. **Docker infrastructure** — root `docker-compose.yml` (PostgreSQL 17,
    Redis 7 with AOF, API waiting on healthchecks), multi‑stage .NET 10
-   `backend/Dockerfile`, root `.env.example`, `.dockerignore`.
+   `backend/Ledger.Api/Dockerfile` (moved there in B10), root `.env.example`, `.dockerignore`.
 4. **Backend REST API** — Application services for branches, courses,
    admissions, students, enrollments, payments/reversals and the daily
    collection report; thin controllers with DTOs; RFC 7807 error mapping

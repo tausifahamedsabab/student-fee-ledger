@@ -109,7 +109,7 @@ List responses use the envelope
     Compose file requires the env var.
 14. **Hosting split:** frontend on Vercel (`frontend/vercel.json`: Vite
     build + SPA rewrite, API URL via build‑time `VITE_API_BASE_URL`) and
-    API on any Docker host (multi‑stage `backend/Dockerfile`; prod Compose
+    API on any Docker host (multi‑stage `backend/Ledger.Api/Dockerfile`; prod Compose
     keeps PostgreSQL/Redis unpublished/internal, API port only). CI
     (GitHub Actions) builds/tests both and validates Compose + the API
     image, but never deploys.
@@ -201,6 +201,13 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+28. **B10 Dockerfile location:** the API Dockerfile now lives at
+    `backend/Ledger.Api/Dockerfile` (multi‑stage .NET 10 build, root
+    build context preserved, non‑root `app` user, `EXPOSE 8080`). The old
+    `backend/Dockerfile` was removed after every reference (both Compose
+    files, CI image build, README/DECISIONS/AI_USAGE) was updated and the
+    new path was verified to build and run healthy in both dev and
+    production Compose stacks (Swagger enabled in Development only).
 27. **B9 integration/concurrency coverage:** the seven roadmap scenarios
     are now all covered by live-PostgreSQL tests (`RoadmapScenarioTests`
     adds the exact 50-parallel-different-students and 10×200-vs-1000

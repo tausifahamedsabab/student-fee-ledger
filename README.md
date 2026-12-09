@@ -83,7 +83,7 @@ curl http://localhost:8080/health/ready   # {"status":"Healthy",...}
 - PostgreSQL/Redis ports are **not published** in the prod file; only the
   API port is. Put TLS in front of it (platform routing or a reverse proxy).
 - Managed‑service alternative: any Docker host (Render/Railway/Fly/Coolify
-  style) can run `backend/Dockerfile` directly with these environment
+  style) can run `backend/Ledger.Api/Dockerfile` directly with these environment
   variables pointing at managed PostgreSQL/Redis:
   `ConnectionStrings__Postgres` (fallback: `ConnectionStrings__DefaultConnection`),
   `Redis__ConnectionString` (fallback: `ConnectionStrings__Redis`)

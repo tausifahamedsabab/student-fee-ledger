@@ -49,7 +49,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: backend/Ledger.Api/Dockerfile
     container_name: sfl-api
     restart: unless-stopped
     depends_on:

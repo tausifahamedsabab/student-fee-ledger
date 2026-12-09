@@ -1,6 +1,6 @@
 # Student Fee Ledger API — multi-stage .NET 10 build.
 # Build context is the repository root (see docker-compose.yml):
-#   docker build -f backend/Dockerfile -t sfl-api .
+#   docker build -f backend/Ledger.Api/Dockerfile -t sfl-api .
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
