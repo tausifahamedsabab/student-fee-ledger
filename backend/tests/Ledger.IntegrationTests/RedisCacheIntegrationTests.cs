@@ -150,6 +150,72 @@ public class RedisCacheIntegrationTests
     }
 
     [Fact]
+    public async Task BranchesCache_CorruptedEntry_FallsBackToPostgreSQL_AndRecaches()
+    {
+        var postgres = GetPostgresConnectionStringOrNull();
+        var redis = GetRedisConnectionStringOrNull();
+        if (postgres is null || redis is null) return;
+        await MigrateAsync(postgres);
+
+        using var factory = new CacheFactory(postgres, redis);
+        using var client = factory.CreateClient();
+        await using var multiplexer = await ConnectionMultiplexer.ConnectAsync(redis);
+        var db = multiplexer.GetDatabase();
+
+        var created = await CreateBranchAsync(client);
+
+        // Poison the cache entry with malformed JSON (simulates corruption
+        // or a payload written by an incompatible DTO shape).
+        await db.StringSetAsync("branches:all", "{ this is not valid json");
+
+        var list = await client.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+            "/api/branches?pageSize=100", JsonOptions);
+        Assert.NotNull(list);
+        Assert.Contains(list!.Items, b => b.Id == created.Id);
+
+        // The corrupt entry was treated as a miss and replaced with a valid
+        // payload by the normal cache-aside write.
+        var recached = await db.StringGetAsync("branches:all");
+        Assert.True(recached.HasValue, "branches:all should be re-cached after fallback");
+        using var parsed = JsonDocument.Parse(recached.ToString());
+        Assert.Equal(JsonValueKind.Array, parsed.RootElement.ValueKind);
+    }
+
+    [Fact]
+    public async Task ProgramsCache_CorruptedEntry_FallsBackToPostgreSQL_AndRecaches()
+    {
+        var postgres = GetPostgresConnectionStringOrNull();
+        var redis = GetRedisConnectionStringOrNull();
+        if (postgres is null || redis is null) return;
+        await MigrateAsync(postgres);
+
+        using var factory = new CacheFactory(postgres, redis);
+        using var client = factory.CreateClient();
+        await using var multiplexer = await ConnectionMultiplexer.ConnectAsync(redis);
+        var db = multiplexer.GetDatabase();
+
+        var createResponse = await client.PostAsJsonAsync(
+            "/api/programs",
+            new CreateProgramRequest("Cache Program " + Guid.NewGuid().ToString("N")[..6], [
+                new CreateProgramCourseRequest("Cache Course", 1234L),
+            ]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var program = (await createResponse.Content.ReadFromJsonAsync<ProgramResponse>(JsonOptions))!;
+
+        await db.StringSetAsync("programs:all", "{ this is not valid json");
+
+        var list = await client.GetFromJsonAsync<PagedResponse<ProgramResponse>>(
+            "/api/programs?pageSize=100", JsonOptions);
+        Assert.NotNull(list);
+        Assert.Contains(list!.Items, p => p.Id == program.Id);
+
+        var recached = await db.StringGetAsync("programs:all");
+        Assert.True(recached.HasValue, "programs:all should be re-cached after fallback");
+        using var parsed = JsonDocument.Parse(recached.ToString());
+        Assert.Equal(JsonValueKind.Array, parsed.RootElement.ValueKind);
+    }
+    [Fact]
     public async Task RedisUnavailable_GetEndpointsStillServeFromPostgreSQL()
     {
         var postgres = GetPostgresConnectionStringOrNull();
