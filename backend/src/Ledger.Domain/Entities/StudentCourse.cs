@@ -1,5 +1,4 @@
 using Ledger.Domain.Common;
-using Ledger.Domain.Services;
 
 namespace Ledger.Domain.Entities;
 
@@ -59,18 +58,5 @@ public class StudentCourse : Entity
         FeeAmount = feeAmount;
         DiscountAmount = discountAmount;
         PayableAmount = payableAmount;
-    }
-
-    internal static StudentCourse FromCourse(Guid studentId, Course course, decimal discountPercent)
-    {
-        var discount = FeeCalculator.CalculateDiscountAmount(course.FeeAmount, discountPercent);
-        return new StudentCourse(
-            Guid.NewGuid(),
-            studentId,
-            course.Id,
-            course.Name,
-            course.FeeAmount,
-            discount,
-            checked(course.FeeAmount - discount));
     }
 }

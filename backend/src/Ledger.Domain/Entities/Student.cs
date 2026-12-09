@@ -115,12 +115,27 @@ public class Student : Entity
         var student = new Student(
             studentId, branchId, programId, name, mobile, discountPercent, 0L, 0L, 0L, createdAtUtc);
 
+        // Total discount is computed on the summed fees (AwayFromZero) and
+        // allocated across courses by largest remainder, so the per-course
+        // discounts always sum exactly to the student total discount.
+        var discounts = FeeCalculator.AllocateDiscounts(
+            courses.Select(c => c.FeeAmount).ToList(),
+            discountPercent);
+
         long totalFee = 0;
         long totalDiscount = 0;
         long totalPayable = 0;
-        foreach (var course in courses)
+        for (var i = 0; i < courses.Count; i++)
         {
-            var line = StudentCourse.FromCourse(studentId, course, discountPercent);
+            var course = courses[i];
+            var line = new StudentCourse(
+                Guid.NewGuid(),
+                studentId,
+                course.Id,
+                course.Name,
+                course.FeeAmount,
+                discounts[i],
+                checked(course.FeeAmount - discounts[i]));
             student._studentCourses.Add(line);
             totalFee = checked(totalFee + line.FeeAmount);
             totalDiscount = checked(totalDiscount + line.DiscountAmount);
