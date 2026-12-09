@@ -291,9 +291,16 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     const dateValue = await page.locator('#collection-date').inputValue();
     expect(dateValue).toBe(takaTodayDhaka());
 
-    await expect(page.getByText(receiptNo)).toBeVisible();
+    // B8 semantics: the payment was received today and reversed today, so its
+    // receipt appears in BOTH the payments table (gross) and the reversals
+    // table (by reversed_at) — hence .first() below.
+    await expect(page.getByText(receiptNo).first()).toBeVisible();
     await expect(page.getByText('Reversed').first()).toBeVisible();
-    // The only payment was reversed: collected total is 0, reversed amount 1000.
+    await expect(page.getByText('Reversals made on this day')).toBeVisible();
+    // Gross collected 1000, reversed 1000, net 0 (server-computed).
+    await expect(page.getByText('Total Collected')).toBeVisible();
+    await expect(page.getByText('Net Collection')).toBeVisible();
+    await expect(page.getByText('৳0')).toBeVisible();
     await expect(page.getByText('৳1,000').first()).toBeVisible();
 
     // A past Dhaka day with nothing collected shows the empty state.

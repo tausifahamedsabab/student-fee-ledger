@@ -8,7 +8,6 @@ import { FormField } from '../components/FormField';
 import { MSIcon } from '../components/MSIcon';
 import { PageContainer } from '../components/PageContainer';
 import { NoBranchEmptyState } from '../components/StateViews';
-import { useToast } from '../components/Toast';
 import {
   inputClassName,
   PRIMARY_BUTTON_CLASSES,
@@ -42,7 +41,6 @@ const BD_MOBILE_PATTERN = /^01[3-9]\d{8}$/;
 
 export function Admission() {
   const { branches, selectedBranch, selectedBranchId, selectBranch } = useBranch();
-  const toast = useToast();
   const [form, setForm] = useState<AdmissionFormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<AdmissionFormErrors>({});
   const [programId, setProgramId] = useState('');
@@ -141,7 +139,6 @@ export function Admission() {
       setRecentAdmissions((current) => [response, ...current].slice(0, 5));
       setForm(INITIAL_FORM);
       setSelectedCourseIds([]);
-      toast.success(`Student admitted successfully — payable ${formatTaka(response.student.totalPayable)}.`);
     } catch (submitFailure) {
       if (isApiProblemError(submitFailure)) {
         setErrors((current) => ({ ...current, ...mapServerFieldErrors(submitFailure) }));

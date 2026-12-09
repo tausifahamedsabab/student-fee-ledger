@@ -151,7 +151,6 @@ export function Setup() {
       setBranchCode('');
       const message = `Branch “${created.name}” (${created.code}) created.`;
       setBranchSuccess(message);
-      toast.success(message);
       reloadBranches();
       selectBranch(created.id);
     } catch (submitError) {
@@ -256,7 +255,6 @@ export function Setup() {
       setCourseFee('');
       const message = `Course “${created.name}” added at ${formatTaka(created.feeAmount)}.`;
       setCourseSuccess(message);
-      toast.success(message);
     } catch (submitError) {
       if (isApiProblemError(submitError)) {
         setCourseErrors((current) => ({ ...current, ...mapServerFieldErrors(submitError) }));
@@ -463,7 +461,7 @@ export function Setup() {
                 className="inline-flex items-center gap-1 font-label text-label-md text-primary hover:underline"
               >
                 <MSIcon name="add" className="text-[16px]" />
-                Add course
+                Add another course
               </button>
             </div>
             {courseDrafts.map((draft, index) => {

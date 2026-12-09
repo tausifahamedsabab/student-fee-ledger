@@ -130,11 +130,6 @@ export function StudentDetails() {
       setCollectAmount('');
       setCollectReceivedAt('');
       setCollectOpen(false);
-      toast.success(
-        payment.due !== null && payment.due !== undefined
-          ? `Payment recorded — receipt ${payment.receiptNo} for ${formatTaka(payment.amount)}. Remaining due ${formatTaka(payment.due)}.`
-          : `Payment recorded — receipt ${payment.receiptNo} for ${formatTaka(payment.amount)}.`,
-      );
       reloadDetails();
     } catch (submitError) {
       // Keep the same idempotency key: retrying this form replays safely.
@@ -143,7 +138,6 @@ export function StudentDetails() {
       }
       const message = getUserMessage(submitError);
       setCollectSubmitError(message);
-      toast.error(message);
     } finally {
       setCollecting(false);
     }
@@ -186,7 +180,6 @@ export function StudentDetails() {
       }
       const message = getUserMessage(submitError);
       setReversalSubmitError(message);
-      toast.error(message);
     } finally {
       setReversing(false);
     }
