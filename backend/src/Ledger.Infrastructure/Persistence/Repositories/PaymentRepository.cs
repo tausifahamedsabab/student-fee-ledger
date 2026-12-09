@@ -1,4 +1,5 @@
 using Ledger.Application.Persistence.Repositories;
+using Ledger.Application.Reports;
 using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -109,5 +110,28 @@ public sealed class PaymentRepository : IPaymentRepository
                 && x.ReceivedAtUtc < toUtcExclusive)
             .OrderBy(x => x.ReceivedAtUtc)
             .ThenBy(x => x.ReceiptNo)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<DailyReversalItem>> GetReversalsByBranchAndReversedAtRangeAsync(
+        Guid branchId,
+        DateTimeOffset fromUtcInclusive,
+        DateTimeOffset toUtcExclusive,
+        CancellationToken cancellationToken = default)
+        => await _context.PaymentReversals
+            .AsNoTracking()
+            .Where(r => r.Payment.BranchId == branchId
+                && r.ReversedAtUtc >= fromUtcInclusive
+                && r.ReversedAtUtc < toUtcExclusive)
+            .OrderBy(r => r.ReversedAtUtc)
+            .ThenBy(r => r.Id)
+            .Select(r => new DailyReversalItem(
+                r.Id,
+                r.PaymentId,
+                r.Payment.ReceiptNo,
+                r.Reason,
+                r.ReversedAtUtc,
+                r.Payment.Amount,
+                r.Payment.StudentId,
+                r.Payment.Student.Name))
             .ToListAsync(cancellationToken);
 }

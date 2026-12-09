@@ -201,6 +201,21 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+26. **B8 daily collection semantics:** canonical route is
+    `GET /api/branches/{branchId}/collections?date=YYYY-MM-DD`; the legacy
+    `/api/reports/daily-collection` alias remains and returns identical
+    data (shared service + shared date validation). Totals are now
+    gross/net style: `totalCollectedAmount` = sum of payments *received*
+    on the Dhaka day (previously posted‑only — documented change),
+    `totalReversedAmount` = sum of reversals *made* that day by
+    `reversed_at` on the original payment's branch (a payment received
+    yesterday and reversed today counts only in today's reversals),
+    `netAmount` = collected − reversed (may be negative),
+    `receiptCount` = payments received that day. Legacy fields
+    (`postedCount`, `reversedCount`, `reversedAmount`) are retained:
+    postedCount still counts received‑and‑not‑reversed payments, and
+    reversedAmount mirrors totalReversedAmount. Both lists are returned:
+    `payments` and a separate `reversals` array projected in SQL.
 24. **B7 payment reversal completion:** the canonical route is now the
     singular `POST /api/payments/{id}/reversal` (plural kept as alias,
     same handler). The idempotency key is taken from the

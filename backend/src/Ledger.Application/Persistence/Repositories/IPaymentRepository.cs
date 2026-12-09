@@ -1,3 +1,4 @@
+using Ledger.Application.Reports;
 using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 
@@ -41,6 +42,17 @@ public interface IPaymentRepository
     /// oldest first. The caller converts the Asia/Dhaka day to this range.
     /// </summary>
     Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(
+        Guid branchId,
+        DateTimeOffset fromUtcInclusive,
+        DateTimeOffset toUtcExclusive,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reversals made in the half-open UTC range whose ORIGINAL payment
+    /// belongs to the branch, projected with receipt/student info.
+    /// Filtering is by reversed_at (not the payment's received_at).
+    /// </summary>
+    Task<IReadOnlyList<DailyReversalItem>> GetReversalsByBranchAndReversedAtRangeAsync(
         Guid branchId,
         DateTimeOffset fromUtcInclusive,
         DateTimeOffset toUtcExclusive,

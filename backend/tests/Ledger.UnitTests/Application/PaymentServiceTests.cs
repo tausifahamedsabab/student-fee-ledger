@@ -166,6 +166,11 @@ public class PaymentServiceTests
                 .Where(p => p.StudentId == studentId && !p.IsReversed)
                 .Sum(p => p.Amount));
 
+        public Task<IReadOnlyList<Ledger.Application.Reports.DailyReversalItem>> GetReversalsByBranchAndReversedAtRangeAsync(
+            Guid branchId, DateTimeOffset fromUtcInclusive, DateTimeOffset toUtcExclusive,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Ledger.Application.Reports.DailyReversalItem>>([]);
+
         public Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(
             Guid branchId, DateTimeOffset fromUtcInclusive, DateTimeOffset toUtcExclusive,
             CancellationToken cancellationToken = default)

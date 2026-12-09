@@ -30,8 +30,11 @@ public class DailyCollectionServiceTests
     private sealed class FakePaymentRepository : IPaymentRepository
     {
         public List<Payment> Payments { get; } = new();
+        public List<DailyReversalItem> ReversalItems { get; } = new();
         public DateTimeOffset? CapturedFrom { get; private set; }
         public DateTimeOffset? CapturedToExclusive { get; private set; }
+        public DateTimeOffset? CapturedReversalFrom { get; private set; }
+        public DateTimeOffset? CapturedReversalToExclusive { get; private set; }
 
         public Task<Payment?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.FirstOrDefault(p => p.Id == id));
@@ -62,6 +65,18 @@ public class DailyCollectionServiceTests
             => Task.FromResult<IReadOnlyList<Ledger.Application.Students.PaymentHistoryItem>>([]);
         public Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.Where(p => p.StudentId == studentId && !p.IsReversed).Sum(p => p.Amount));
+
+        public Task<IReadOnlyList<Ledger.Application.Reports.DailyReversalItem>> GetReversalsByBranchAndReversedAtRangeAsync(
+            Guid branchId, DateTimeOffset fromUtcInclusive, DateTimeOffset toUtcExclusive,
+            CancellationToken cancellationToken = default)
+        {
+            CapturedReversalFrom = fromUtcInclusive;
+            CapturedReversalToExclusive = toUtcExclusive;
+            return Task.FromResult<IReadOnlyList<Ledger.Application.Reports.DailyReversalItem>>(
+                ReversalItems
+                    .Where(r => r.ReversedAtUtc >= fromUtcInclusive && r.ReversedAtUtc < toUtcExclusive)
+                    .ToList());
+        }
 
         public Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(
             Guid branchId,
@@ -97,7 +112,7 @@ public class DailyCollectionServiceTests
     }
 
     [Fact]
-    public async Task Get_UsesDhakaMidnightUtcRange_AndExcludesReversalsFromTotals()
+    public async Task Get_UsesDhakaMidnightUtcRange_GrossCollectedAndReversalsByReversedAt()
     {
         var (service, payments) = CreateFixture();
 
@@ -106,8 +121,11 @@ public class DailyCollectionServiceTests
         payments.Payments.Add(CreatePayment(3000L, DhakaStartUtc.AddHours(5)));
 
         var reversed = CreatePayment(2000L, DhakaStartUtc.AddHours(6));
-        PaymentReversal.CreateForPayment(reversed, "Wrong amount", Guid.NewGuid().ToString(), DhakaStartUtc.AddHours(7));
+        var reversal = PaymentReversal.CreateForPayment(reversed, "Wrong amount", Guid.NewGuid().ToString(), DhakaStartUtc.AddHours(7));
         payments.Payments.Add(reversed);
+        payments.ReversalItems.Add(new DailyReversalItem(
+            reversal.Id, reversed.Id, reversed.ReceiptNo, reversal.Reason,
+            reversal.ReversedAtUtc, reversed.Amount, StudentId, "Test Student"));
 
         // Just before Dhaka midnight (previous business day): excluded by the range.
         payments.Payments.Add(CreatePayment(999L, DhakaStartUtc.AddTicks(-1)));
@@ -116,12 +134,50 @@ public class DailyCollectionServiceTests
 
         Assert.Equal(DhakaStartUtc, payments.CapturedFrom);
         Assert.Equal(DhakaStartUtc.AddDays(1), payments.CapturedToExclusive);
+        Assert.Equal(DhakaStartUtc, payments.CapturedReversalFrom);
+        Assert.Equal(DhakaStartUtc.AddDays(1), payments.CapturedReversalToExclusive);
 
-        Assert.Equal(8000L, result.TotalCollectedAmount);
+        // Gross collected includes the same-day-reversed payment; net subtracts it.
+        Assert.Equal(10000L, result.TotalCollectedAmount);
         Assert.Equal(2, result.PostedCount);
+        Assert.Equal(3, result.ReceiptCount);
         Assert.Equal(1, result.ReversedCount);
+        Assert.Equal(2000L, result.TotalReversedAmount);
         Assert.Equal(2000L, result.ReversedAmount);
+        Assert.Equal(8000L, result.NetAmount);
         Assert.Equal(3, result.Payments.Count);
+        Assert.Single(result.Reversals);
+    }
+
+    [Fact]
+    public async Task Get_PaymentReceivedYesterdayReversedToday_AppearsInTodayReversalsOnly()
+    {
+        var (service, payments) = CreateFixture();
+
+        var yesterdayPayment = CreatePayment(4000L, DhakaStartUtc.AddHours(-2));
+        var reversal = PaymentReversal.CreateForPayment(
+            yesterdayPayment, "Late correction", Guid.NewGuid().ToString(), DhakaStartUtc.AddHours(1));
+        payments.Payments.Add(yesterdayPayment);
+        payments.ReversalItems.Add(new DailyReversalItem(
+            reversal.Id, yesterdayPayment.Id, yesterdayPayment.ReceiptNo, reversal.Reason,
+            reversal.ReversedAtUtc, yesterdayPayment.Amount, StudentId, "Test Student"));
+        payments.Payments.Add(CreatePayment(1000L, DhakaStartUtc.AddHours(3)));
+
+        var today = await service.GetAsync(BranchId, DhakaDate);
+        Assert.Equal(1000L, today.TotalCollectedAmount);
+        Assert.Equal(1, today.ReceiptCount);
+        Assert.Equal(4000L, today.TotalReversedAmount);
+        Assert.Equal(-3000L, today.NetAmount);
+        var todayReversal = Assert.Single(today.Reversals);
+        Assert.Equal(yesterdayPayment.ReceiptNo, todayReversal.ReceiptNo);
+        Assert.Equal("Late correction", todayReversal.Reason);
+        Assert.Equal("Test Student", todayReversal.StudentName);
+
+        var yesterday = await service.GetAsync(BranchId, DhakaDate.AddDays(-1));
+        Assert.Equal(4000L, yesterday.TotalCollectedAmount);
+        Assert.Equal(0, yesterday.ReversedCount);
+        Assert.Equal(4000L, yesterday.NetAmount);
+        Assert.Empty(yesterday.Reversals);
     }
 
     [Fact]

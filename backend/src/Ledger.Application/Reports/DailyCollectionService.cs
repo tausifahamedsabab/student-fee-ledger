@@ -31,25 +31,34 @@ public sealed class DailyCollectionService : IDailyCollectionService
         }
 
         // Business day in Asia/Dhaka -> half-open UTC range
-        // [Dhaka midnight, next Dhaka midnight) over received_at.
+        // [Dhaka midnight, next Dhaka midnight). The same range filters
+        // payments by received_at and reversals by reversed_at.
         var fromUtc = DhakaDay.StartOfDayUtc(dhakaDate);
         var toUtcExclusive = DhakaDay.EndOfDayUtcExclusive(dhakaDate);
 
         var payments = await _payments.GetByBranchAndReceivedAtUtcRangeAsync(
             branchId, fromUtc, toUtcExclusive, cancellationToken);
+        var reversals = await _payments.GetReversalsByBranchAndReversedAtRangeAsync(
+            branchId, fromUtc, toUtcExclusive, cancellationToken);
 
         var posted = payments.Where(p => !p.IsReversed).ToList();
-        var reversed = payments.Where(p => p.IsReversed).ToList();
+
+        var totalCollected = payments.Sum(p => p.Amount);
+        var totalReversed = reversals.Sum(r => r.Amount);
 
         return new DailyCollectionResult(
             branchId,
             dhakaDate,
             fromUtc,
             toUtcExclusive,
-            posted.Sum(p => p.Amount),
-            posted.Count,
-            reversed.Count,
-            reversed.Sum(p => p.Amount),
-            payments);
+            TotalCollectedAmount: totalCollected,
+            PostedCount: posted.Count,
+            ReversedCount: reversals.Count,
+            ReversedAmount: totalReversed,
+            Payments: payments,
+            TotalReversedAmount: totalReversed,
+            NetAmount: checked(totalCollected - totalReversed),
+            ReceiptCount: payments.Count,
+            Reversals: reversals);
     }
 }
