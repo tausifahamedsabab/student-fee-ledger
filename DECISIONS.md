@@ -94,3 +94,22 @@ List responses use the envelope
     one commits and the loser surfaces as 409 (unique violation) or 422
     (domain guard) depending on timing — both are correct, PostgreSQL is
     the arbiter. Covered by a live integration test.
+12. **Production configuration:** no credentials in committed config —
+    connection strings come from `ConnectionStrings__*` environment
+    variables (local Compose supplies dev placeholders from `.env`;
+    `docker-compose.prod.yml` requires real values via `${VAR:?…}`
+    guards). Startup migrations are opt‑in (`Database:AutoMigrate`,
+    default `false`; the prod Compose file sets `true` — EF's PostgreSQL
+    advisory lock serializes concurrent migrators). Health is split into
+    `/health/live` (process only) and `/health/ready` (database + Redis
+    checks) for platform probes.
+13. **CORS:** explicit allowlist only. Precedence:
+    `CORS_ALLOWED_ORIGINS` env var (comma‑separated) >
+    `Cors:AllowedOrigins` config > localhost Vite defaults. The prod
+    Compose file requires the env var.
+14. **Hosting split:** frontend on Vercel (`frontend/vercel.json`: Vite
+    build + SPA rewrite, API URL via build‑time `VITE_API_BASE_URL`) and
+    API on any Docker host (multi‑stage `backend/Dockerfile`; prod Compose
+    keeps PostgreSQL/Redis unpublished/internal, API port only). CI
+    (GitHub Actions) builds/tests both and validates Compose + the API
+    image, but never deploys.

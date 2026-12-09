@@ -318,6 +318,21 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task HealthEndpoints_LiveAndReady_ReturnHealthy()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Contains("Healthy", await live.Content.ReadAsStringAsync());
+
+        var ready = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        Assert.Contains("Healthy", await ready.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task DailyCollection_InvalidDate_Returns400()
     {
         using var client = await CreateClientAsync();

@@ -35,6 +35,16 @@ This file records what the AI did, how it was verified, and its limits.
    unused frontend assets/services/exports), localhost‑only port binding,
    placeholder‑credential alignment, concurrent‑reversal and
    credit‑balance tests, full verification, and the commit/push.
+7. **Production deployment & CI/CD** — health endpoints
+   (`/health/live`, `/health/ready`), environment‑only credentials,
+   opt‑in startup migrations, explicit CORS origin env var,
+   `docker-compose.prod.yml`, Vercel configuration for the frontend
+   (SPA rewrite, build‑time API URL), and a GitHub Actions workflow
+   (backend build/tests with a PostgreSQL service, frontend
+   lint/test/build, Compose validation, API image build). Verified by
+   running the production Compose stack with a fresh database
+   (auto‑migration, health, CORS allow/deny all observed live) — no
+   cloud deployment was performed or automated.
 
 ## How the work was verified
 

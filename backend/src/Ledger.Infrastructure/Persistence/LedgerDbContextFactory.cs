@@ -18,8 +18,10 @@ public sealed class LedgerDbContextFactory : IDesignTimeDbContextFactory<LedgerD
         var connectionString = Environment.GetEnvironmentVariable("LEDGER_CONNECTION_STRING");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
+            // No credentials: migration *generation* never connects.
+            // Applying migrations requires LEDGER_CONNECTION_STRING.
             connectionString =
-                "Host=localhost;Port=5432;Database=student_fee_ledger_design;Username=postgres;Password=change-me-dev-only";
+                "Host=localhost;Port=5432;Database=student_fee_ledger_design";
         }
 
         var optionsBuilder = new DbContextOptionsBuilder<LedgerDbContext>();

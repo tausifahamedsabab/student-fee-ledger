@@ -1,8 +1,11 @@
 /**
  * Typed fetch client for the Student Fee Ledger API.
  *
- * Base URL comes from `VITE_API_BASE_URL` (see `.env.example`); it defaults
- * to the local backend (`http://localhost:8080/api`) in development.
+ * Base URL comes from `VITE_API_BASE_URL` (see `.env.example`; required in
+ * production — e.g. set on Vercel to the deployed API origin + `/api`).
+ * In development builds only, it falls back to the local backend
+ * (`http://localhost:8080/api`). Production builds never hardcode a
+ * localhost URL: without the env var they use the relative `/api` path.
  *
  * Every non-2xx response is expected to be RFC 7807 ProblemDetails and is
  * thrown as an `ApiProblemError` (see `errorMapping.ts`).
@@ -10,11 +13,10 @@
 
 import { toApiProblemError, toNetworkError } from './errorMapping';
 
-const DEFAULT_BASE_URL = 'http://localhost:8080/api';
+const envBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const fallbackBaseUrl = import.meta.env.DEV ? 'http://localhost:8080/api' : '/api';
 
-export const apiBaseUrl: string = (
-  import.meta.env.VITE_API_BASE_URL?.trim() || DEFAULT_BASE_URL
-).replace(/\/+$/, '');
+export const apiBaseUrl: string = (envBaseUrl || fallbackBaseUrl).replace(/\/+$/, '');
 
 export interface ApiRequestOptions {
   signal?: AbortSignal;

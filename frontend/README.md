@@ -37,6 +37,21 @@ RFC 7807 ProblemDetails response to a typed `ApiProblemError`
 (`http://localhost:5173`, `http://localhost:4173`) via its CORS policy
 (`Cors:AllowedOrigins` in the backend).
 
+## Deploying to Vercel
+
+`vercel.json` sets the Vite framework, `npm ci` + `npm run build`, output
+`dist`, and an SPA rewrite to `/index.html` (client routes survive
+refresh). In the Vercel project (Root Directory: `frontend`) set:
+
+```
+VITE_API_BASE_URL=https://<your-api-host>/api
+```
+
+Vite env vars are baked in at build time — changing the variable requires
+a new deployment. Production builds have no localhost fallback. Also set
+the backend's `CORS_ALLOWED_ORIGINS` to your Vercel origin. See the root
+`README.md` "Production deployment" section for the full checklist.
+
 ## Backend contract
 
 `src/api/types.ts` mirrors the backend DTOs in

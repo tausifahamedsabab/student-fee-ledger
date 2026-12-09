@@ -1,0 +1,77 @@
+# Student Fee Ledger — PRODUCTION Compose stack (single Docker host).
+#
+# Self-contained PostgreSQL + Redis + API. All secrets/URLs come from the
+# deployment environment and are REQUIRED (Compose fails fast if unset):
+#
+#   export POSTGRES_DB=student_fee_ledger
+#   export POSTGRES_USER=sfl
+#   export POSTGRES_PASSWORD='<strong secret>'
+#   export REDIS_PASSWORD='<strong secret>'
+#   export CORS_ALLOWED_ORIGINS='https://your-frontend.vercel.app'
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# PostgreSQL/Redis ports are NOT published — only the API port is, and the
+# API is expected to sit behind TLS termination (reverse proxy / provider
+# routing). Migrations run automatically at API startup
+# (Database__AutoMigrate=true; EF serializes concurrent migrators with a
+# PostgreSQL advisory lock).
+#
+# For managed PostgreSQL/Redis instead, drop those services and set
+# DATABASE_CONNECTION_STRING / REDIS_CONNECTION_STRING on any
+# Docker-based host (see README "Backend deployment").
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in the environment}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in the environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+    volumes:
+      - postgres-prod-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the environment}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the environment}"]
+    volumes:
+      - redis-prod-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:?Set POSTGRES_DB in the environment};Username=${POSTGRES_USER:?Set POSTGRES_USER in the environment};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:?Set REDIS_PASSWORD in the environment},abortConnect=false
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS to your frontend origin, e.g. https://your-app.vercel.app}
+      Database__AutoMigrate: "true"
+    ports:
+      - "${API_PORT:-8080}:8080"
+
+volumes:
+  postgres-prod-data:
+  redis-prod-data:

@@ -54,6 +54,72 @@ docker compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
 docker compose build api       # rebuild just the API image
 ```
 
+## Production deployment
+
+### Backend (Docker)
+
+`docker-compose.prod.yml` is a self‑contained production stack
+(PostgreSQL + Redis + API, internal‑only data services). All secrets are
+**required environment variables** — Compose fails fast if any is missing;
+nothing is hardcoded:
+
+```bash
+export POSTGRES_DB=student_fee_ledger
+export POSTGRES_USER=sfl
+export POSTGRES_PASSWORD='<strong secret>'
+export REDIS_PASSWORD='<strong secret>'
+export CORS_ALLOWED_ORIGINS='https://your-frontend.vercel.app'
+export API_PORT=8080   # optional, default 8080
+
+docker compose -f docker-compose.prod.yml up -d --build
+curl http://localhost:8080/health/ready   # {"status":"Healthy",...}
+```
+
+- The API runs as `ASPNETCORE_ENVIRONMENT=Production`, listens on
+  `http://+:8080`, and applies EF migrations at startup
+  (`Database__AutoMigrate=true` in the prod file; EF serializes concurrent
+  migrators with a PostgreSQL advisory lock). Set it to `false` and apply
+  migrations manually (below) if your platform runs a separate release step.
+- PostgreSQL/Redis ports are **not published** in the prod file; only the
+  API port is. Put TLS in front of it (platform routing or a reverse proxy).
+- Managed‑service alternative: any Docker host (Render/Railway/Fly/Coolify
+  style) can run `backend/Dockerfile` directly with these environment
+  variables pointing at managed PostgreSQL/Redis:
+  `ConnectionStrings__DefaultConnection`, `ConnectionStrings__Redis`
+  (`... ,abortConnect=false`), `CORS_ALLOWED_ORIGINS` (comma‑separated
+  exact frontend origins), `Database__AutoMigrate=true`,
+  `ASPNETCORE_ENVIRONMENT=Production`, `ASPNETCORE_URLS=http://+:8080`.
+- Health endpoints: `GET /health/live` (process only) and
+  `GET /health/ready` (PostgreSQL + Redis checks) — wire these to your
+  platform's health probes.
+
+### Frontend (Vercel)
+
+The Vite app is configured by `frontend/vercel.json` (framework, build
+command, output dir, SPA fallback rewrite to `/index.html`):
+
+1. Import the repository in Vercel with **Root Directory = `frontend`**
+   (settings already in `vercel.json`: `npm ci`, `npm run build`, `dist`).
+2. Set **Environment Variables**: `VITE_API_BASE_URL=https://<your-api-host>/api`.
+   Production builds contain no localhost fallback — this variable is
+   required (note: Vite env vars are baked in at build time).
+3. Set the *backend's* `CORS_ALLOWED_ORIGINS` to your Vercel origin
+   (e.g. `https://student-fee-ledger.vercel.app`) and redeploy the API.
+
+Client‑side routes (`/students/:id`, …) work on refresh via the SPA
+rewrite; API calls always go to the absolute `VITE_API_BASE_URL`.
+
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `/health/ready` returns 503 / `Unhealthy` | `database` check: `ConnectionStrings__DefaultConnection` reachable? `redis` check: `ConnectionStrings__Redis` (password if set)? `docker compose logs api` |
+| API starts but tables missing | Migrations are manual locally / gated in production: set `Database__AutoMigrate=true` or run `dotnet ef database update` (below) |
+| Browser CORS errors | `CORS_ALLOWED_ORIGINS` must exactly match the frontend origin (scheme + host + port, no trailing slash); precedence: env var > `Cors:AllowedOrigins` config |
+| `docker compose -f docker-compose.prod.yml` interpolation errors | Required env vars are unset — the `:?` guards fail fast by design |
+| Frontend calls `localhost:8080` in production | `VITE_API_BASE_URL` was not set at build time (Vercel env vars apply to new deployments/builds) |
+| Local `dotnet run` has no database | Connection strings now come only from the environment — export `ConnectionStrings__DefaultConnection` / `ConnectionStrings__Redis`, or use Docker Compose |
+
 ## Database migrations
 
 Status: **one migration exists** — `20261209160326_InitialCreate` in
@@ -89,8 +155,9 @@ dotnet ef migrations add <MigrationName> --project src/Ledger.Infrastructure --s
 
 ## Running without Docker
 
-Backend (requires reachable PostgreSQL/Redis, or remove
-`ConnectionStrings` from `appsettings.json` — DB registration is conditional):
+Backend (connection strings come from the environment only —
+`appsettings.json` carries no credentials; DB registration is conditional,
+so the API still starts without a database for tooling/OpenAPI):
 
 ```bash
 cd backend
