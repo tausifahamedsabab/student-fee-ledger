@@ -16,9 +16,10 @@ namespace Ledger.Application.Payments;
 /// deleted — corrections are reversals.
 ///
 /// Concurrency note: two *concurrent* submissions with the same
-/// idempotency key cannot both pass the pre-check; the unique index is
-/// the backstop, so the loser surfaces as 409. Sequential retries (the
-/// normal client-retry case) replay the original payment with 200.
+/// idempotency key race past the pre-check; the unique index arbitrates,
+/// the loser transaction rolls back (no receipt number burned) and the
+/// service then replays the winner's record, so both callers observe the
+/// same payment/reversal.
 /// </summary>
 public sealed class PaymentService : IPaymentService
 {
@@ -45,66 +46,83 @@ public sealed class PaymentService : IPaymentService
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
-    public Task<RecordPaymentResult> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default)
+    public async Task<RecordPaymentResult> RecordPaymentAsync(RecordPaymentRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateRecordRequest(request);
 
-        return _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        try
         {
-            // Idempotent replay: same key + same payload returns the original.
-            var existing = await _payments.GetByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+            return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                // Idempotent replay: same key + same payload returns the original.
+                var existing = await _payments.GetByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+                if (existing is not null)
+                {
+                    EnsureSamePaymentPayload(existing, request);
+                    return new RecordPaymentResult(existing, IsNew: false);
+                }
+
+                // Lock the student row first: concurrent payments for the same
+                // student serialize here, so the due check below cannot race.
+                var student = await _students.LockByIdAsync(request.StudentId, ct)
+                    ?? throw new NotFoundException("Student", request.StudentId);
+
+                if (student.BranchId != request.BranchId)
+                {
+                    throw new DomainException("The student does not belong to the specified branch.");
+                }
+
+                var branch = await _branches.GetByIdAsync(request.BranchId, ct)
+                    ?? throw new NotFoundException("Branch", request.BranchId);
+
+                var netPaid = await _payments.GetNetPaidAmountByStudentAsync(student.Id, ct);
+                var due = student.GetDueAmount(netPaid);
+                if (request.Amount > due)
+                {
+                    throw new DomainException(
+                        $"Payment amount {request.Amount} exceeds the outstanding due {due} for this student.");
+                }
+
+                var now = _clock.UtcNow;
+
+                // Counter increment + payment insert share this transaction:
+                // if the insert fails, the increment rolls back too (gapless).
+                var sequence = await _receiptNumbers.AllocateNextAsync(request.BranchId, ct);
+                var receiptNo = Payment.FormatReceiptNo(branch.Code, sequence);
+
+                var payment = new Payment(
+                    Guid.NewGuid(),
+                    student.Id,
+                    branch.Id,
+                    receiptNo,
+                    request.Amount,
+                    request.ReceivedAtUtc ?? now,
+                    request.IdempotencyKey,
+                    now);
+
+                await _payments.AddAsync(payment, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+                return new RecordPaymentResult(payment, IsNew: true);
+            }, cancellationToken);
+        }
+        catch (DuplicateKeyException)
+        {
+            // Concurrent duplicate submission: the winner committed first
+            // (our transaction rolled back, burning no receipt number).
+            // Replay the winner's payment when the payload matches.
+            var existing = await _payments.GetByIdempotencyKeyAsync(request.IdempotencyKey, cancellationToken);
             if (existing is not null)
             {
                 EnsureSamePaymentPayload(existing, request);
                 return new RecordPaymentResult(existing, IsNew: false);
             }
 
-            // Lock the student row first: concurrent payments for the same
-            // student serialize here, so the due check below cannot race.
-            var student = await _students.LockByIdAsync(request.StudentId, ct)
-                ?? throw new NotFoundException("Student", request.StudentId);
-
-            if (student.BranchId != request.BranchId)
-            {
-                throw new DomainException("The student does not belong to the specified branch.");
-            }
-
-            var branch = await _branches.GetByIdAsync(request.BranchId, ct)
-                ?? throw new NotFoundException("Branch", request.BranchId);
-
-            var netPaid = await _payments.GetNetPaidAmountByStudentAsync(student.Id, ct);
-            var due = student.GetDueAmount(netPaid);
-            if (request.Amount > due)
-            {
-                throw new DomainException(
-                    $"Payment amount {request.Amount} exceeds the outstanding due {due} for this student.");
-            }
-
-            var now = _clock.UtcNow;
-
-            // Counter increment + payment insert share this transaction:
-            // if the insert fails, the increment rolls back too (gapless).
-            var sequence = await _receiptNumbers.AllocateNextAsync(request.BranchId, ct);
-            var receiptNo = Payment.FormatReceiptNo(branch.Code, sequence);
-
-            var payment = new Payment(
-                Guid.NewGuid(),
-                student.Id,
-                branch.Id,
-                receiptNo,
-                request.Amount,
-                request.ReceivedAtUtc ?? now,
-                request.IdempotencyKey,
-                now);
-
-            await _payments.AddAsync(payment, ct);
-            await _unitOfWork.SaveChangesAsync(ct);
-            return new RecordPaymentResult(payment, IsNew: true);
-        }, cancellationToken);
+            throw;
+        }
     }
 
-    public Task<ReversePaymentResult> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default)
+    public async Task<ReversePaymentResult> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -123,9 +141,42 @@ public sealed class PaymentService : IPaymentService
             throw ValidationException.Single("idempotencyKey", "IdempotencyKey is required.");
         }
 
-        return _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        try
         {
-            var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+            return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+                if (existing is not null)
+                {
+                    if (existing.PaymentId != request.PaymentId)
+                    {
+                        throw new ConflictException("Idempotency key was already used for a different reversal.");
+                    }
+
+                    return new ReversePaymentResult(existing, IsNew: false);
+                }
+
+                var payment = await _payments.GetByIdAsync(request.PaymentId, ct)
+                    ?? throw new NotFoundException("Payment", request.PaymentId);
+
+                // Full reversal only; CreateForPayment also guards repeat reversal.
+                var reversal = PaymentReversal.CreateForPayment(
+                    payment,
+                    request.Reason,
+                    request.IdempotencyKey,
+                    _clock.UtcNow);
+
+                await _payments.AddReversalAsync(reversal, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+                return new ReversePaymentResult(reversal, IsNew: true);
+            }, cancellationToken);
+        }
+        catch (DuplicateKeyException)
+        {
+            // Concurrent reversal race: either our key won under another
+            // transaction (replay it) or a different key reversed the same
+            // payment first (business-rule violation, 422).
+            var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, cancellationToken);
             if (existing is not null)
             {
                 if (existing.PaymentId != request.PaymentId)
@@ -136,22 +187,14 @@ public sealed class PaymentService : IPaymentService
                 return new ReversePaymentResult(existing, IsNew: false);
             }
 
-            var payment = await _payments.GetByIdAsync(request.PaymentId, ct)
-                ?? throw new NotFoundException("Payment", request.PaymentId);
+            var payment = await _payments.GetByIdAsync(request.PaymentId, cancellationToken);
+            if (payment?.IsReversed == true)
+            {
+                throw new DomainException("This payment has already been reversed.");
+            }
 
-            // Full reversal only; CreateForPayment also guards repeat reversal.
-            // Concurrent duplicates are arbitrated by the unique indexes
-            // (payment_id and idempotency_key), surfacing as 409.
-            var reversal = PaymentReversal.CreateForPayment(
-                payment,
-                request.Reason,
-                request.IdempotencyKey,
-                _clock.UtcNow);
-
-            await _payments.AddReversalAsync(reversal, ct);
-            await _unitOfWork.SaveChangesAsync(ct);
-            return new ReversePaymentResult(reversal, IsNew: true);
-        }, cancellationToken);
+            throw;
+        }
     }
 
     public async Task<Payment> GetAsync(Guid id, CancellationToken cancellationToken = default)

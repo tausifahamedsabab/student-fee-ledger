@@ -51,6 +51,12 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 Title = "Conflict",
                 Detail = conflict.Message,
             },
+            DuplicateKeyException duplicate => new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Title = "Duplicate or conflicting resource",
+                Detail = duplicate.Message,
+            },
             DomainException domain => new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,

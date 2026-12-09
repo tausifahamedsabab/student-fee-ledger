@@ -133,10 +133,18 @@ List responses use the envelope
       payments)`, validated inside the payment transaction under a
       student-row lock (`SELECT … FOR UPDATE`), before allocating a
       receipt number.
-    - Idempotency: sequential replays of a payment/reversal key return
-      the original record (200) without burning a receipt number;
-      concurrent duplicates are arbitrated by the unique indexes (loser
-      409). Same key with a different payload is a 409 conflict.
+    - Idempotency: replays of a payment/reversal key return the original
+      record (200) without burning a receipt number — including
+      *concurrent* duplicates: the loser's transaction rolls back
+      (PostgreSQL unique indexes arbitrate), the UnitOfWork translates
+      SQLSTATE 23505 to `DuplicateKeyException` and clears the change
+      tracker, and the service then replays the winner's record. Same
+      key with a different payload is a 409 conflict. Payment creation
+      locks the student row (`SELECT … FOR UPDATE`) before computing due
+      (`total_payable − SUM(non-reversed payments)`) and allocating the
+      receipt number, so concurrent payments cannot overpay; distinct-key
+      concurrent reversals of one payment resolve to exactly one reversal
+      (loser: 422 already-reversed).
     - Migration: the pre-production `InitialCreate` was replaced by a
       fresh baseline for the new schema after confirming the dev/test
       databases contained only generated test data (they were dropped
