@@ -201,6 +201,18 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+27. **B9 integration/concurrency coverage:** the seven roadmap scenarios
+    are now all covered by live-PostgreSQL tests (`RoadmapScenarioTests`
+    adds the exact 50-parallel-different-students and 10×200-vs-1000
+    scenarios; scenarios 3–7 were already covered by the financial
+    concurrency, counter, API, and B8 daily-collection suites).
+    Testcontainers was assessed and **not** adopted: the existing
+    environment-based workflow (`LEDGER_TEST_CONNECTION_STRING` +
+    `LEDGER_TEST_REDIS_CONNECTION_STRING`, service containers in CI)
+    already provides real databases without replacing working
+    infrastructure. Database-backed tests use real `DbContext`s (never
+    EF InMemory/mocks); fakes are confined to pure unit tests. New
+    scenario tests repeat-green locally (3×).
 26. **B8 daily collection semantics:** canonical route is
     `GET /api/branches/{branchId}/collections?date=YYYY-MM-DD`; the legacy
     `/api/reports/daily-collection` alias remains and returns identical
