@@ -188,3 +188,16 @@ List responses use the envelope
     truncating at the server's 100-item page size (a selected branch
     could otherwise vanish once >100 branches exist). CI runs the suite
     in a dedicated job with failure artifacts uploaded.
+20. **B4 admission fee calculation:** the total discount is computed once
+    on the summed course fees (AwayFromZero) and allocated per course by
+    the largest-remainder method (ties by original order) — this replaces
+    the earlier per-line rounding, so per-course discounts always sum
+    exactly to the student total. The pure `Ledger.Application.Fees.
+    FeeCalculator` enforces admission-level rules (positive fees,
+    discount 0–100 with ≤2 decimal places, checked arithmetic) and
+    delegates the allocation math to the Domain primitive.
+    `POST /api/students` is the admission endpoint (mobile must match
+    `^01[3-9]\d{8}$`); the pre-existing `POST /api/admissions` route is
+    kept for compatibility and shares the same service. Admission
+    responses now include branch, program, course breakdown, and
+    `initialDueAmount` (= server total payable).

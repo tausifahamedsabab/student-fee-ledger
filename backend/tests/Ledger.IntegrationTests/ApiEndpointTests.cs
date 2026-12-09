@@ -342,6 +342,149 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task PostStudents_HappyPath_ReturnsServerBreakdownAndInitialDue()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var c1 = await CreateCourseAsync(client, program.Id, 1000L, "MathB4");
+        var c2 = await CreateCourseAsync(client, program.Id, 250L, "ScienceB4");
+
+        var response = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(
+                branch.Id, program.Id, "B4 Student " + Guid.NewGuid().ToString("N")[..6],
+                "01712345678", [c1.Id, c2.Id], 5m),
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<AdmissionResponse>(JsonOptions))!;
+        Assert.Equal(branch.Code, body.Branch.Code);
+        Assert.Equal(program.Id, body.Program.Id);
+        Assert.Equal(1250L, body.Student.TotalFee);
+        Assert.Equal(63L, body.Student.TotalDiscount);
+        Assert.Equal(1187L, body.Student.TotalPayable);
+        Assert.Equal(1187L, body.InitialDueAmount);
+        Assert.Equal([50L, 13L], body.Courses.Select(c => c.DiscountAmount).ToArray());
+        Assert.Equal(body.Courses.Sum(c => c.DiscountAmount), body.Student.TotalDiscount);
+        Assert.Equal(body.Courses.Sum(c => c.PayableAmount), body.Student.TotalPayable);
+    }
+
+    [Fact]
+    public async Task PostStudents_InvalidMobile_Returns400WithMobileFieldError()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 1000L);
+
+        foreach (var badMobile in new[] { "12345", "02712345678", "017123456789", "+8801712345678" })
+        {
+            var response = await client.PostAsJsonAsync(
+                "/api/students",
+                new CreateAdmissionRequest(branch.Id, program.Id, "Bad Mobile", badMobile, [course.Id], 0m),
+                JsonOptions);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var bodyText = await response.Content.ReadAsStringAsync();
+            Assert.Contains("\"mobile\"", bodyText.ToLowerInvariant());
+        }
+    }
+
+    [Fact]
+    public async Task PostStudents_ValidationAndNotFoundCases()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 1000L);
+
+        // Discount with >2 decimal places -> 400 with discountPercent field error.
+        var badDiscount = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, program.Id, "Bad Discount", "01712345678", [course.Id], 12.345m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badDiscount.StatusCode);
+        Assert.Contains("discountPercent", await badDiscount.Content.ReadAsStringAsync());
+
+        // Empty course list -> 400.
+        var emptyCourses = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, program.Id, "No Courses", "01712345678", [], 0m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyCourses.StatusCode);
+
+        // Duplicate course IDs -> 400.
+        var duplicateCourses = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, program.Id, "Dup Courses", "01712345678", [course.Id, course.Id], 0m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateCourses.StatusCode);
+
+        // Nonexistent program -> 404; nonexistent branch -> 404.
+        var missingProgram = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, Guid.NewGuid(), "No Program", "01712345678", [course.Id], 0m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.NotFound, missingProgram.StatusCode);
+
+        var missingBranch = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(Guid.NewGuid(), program.Id, "No Branch", "01712345678", [course.Id], 0m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.NotFound, missingBranch.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostStudents_CourseFromAnotherProgram_Returns422()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var otherProgram = await CreateProgramAsync(client);
+        var foreignCourse = await CreateCourseAsync(client, otherProgram.Id, 1000L);
+
+        var response = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, program.Id, "Cross Program", "01712345678", [foreignCourse.Id], 0m),
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostStudents_PartialFailure_LeavesNoStudentBehind()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 1000L);
+        var uniqueName = "Ghost Student " + Guid.NewGuid().ToString("N")[..8];
+
+        // One valid + one nonexistent course: whole admission must roll back.
+        var response = await client.PostAsJsonAsync(
+            "/api/students",
+            new CreateAdmissionRequest(branch.Id, program.Id, uniqueName, "01712345678",
+                [course.Id, Guid.NewGuid()], 0m),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        var search = await client.GetFromJsonAsync<PagedResponse<StudentResponse>>(
+            $"/api/students?branchId={branch.Id}&search={Uri.EscapeDataString(uniqueName)}&pageSize=100",
+            JsonOptions);
+        Assert.Equal(0, search!.TotalCount);
+    }
+
+    [Fact]
     public async Task PaymentAndReversal_FullFlow_SecondReversalIs422_AndReplayIs200()
     {
         using var client = await CreateClientAsync();

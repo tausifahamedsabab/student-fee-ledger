@@ -11,12 +11,22 @@ public sealed record CreateAdmissionRequest(
     [Required, MinLength(1)] IReadOnlyList<Guid> CourseIds,
     [Range(0, 100)] decimal DiscountPercent = 0m);
 
+/// <summary>
+/// Admission outcome. `initialDueAmount` equals the server-calculated
+/// `totalPayable` (no payments exist yet at admission time).
+/// </summary>
 public sealed record AdmissionResponse(
     StudentResponse Student,
-    IReadOnlyList<StudentCourseResponse> Courses)
+    ProgramResponse Program,
+    BranchResponse Branch,
+    IReadOnlyList<StudentCourseResponse> Courses,
+    long InitialDueAmount)
 {
     public static AdmissionResponse From(AdmissionResult result)
         => new(
             StudentResponse.From(result.Student),
-            result.Student.StudentCourses.Select(StudentCourseResponse.From).ToList());
+            ProgramResponse.From(result.Program),
+            BranchResponse.From(result.Branch),
+            result.Student.StudentCourses.Select(StudentCourseResponse.From).ToList(),
+            result.Student.TotalPayable);
 }

@@ -10,13 +10,15 @@ public sealed record AdmitStudentRequest(
     IReadOnlyList<Guid> CourseIds,
     decimal DiscountPercent = 0m);
 
-public sealed record AdmissionResult(Student Student);
+/// <summary>Admission outcome: the created student (with snapshots) plus its branch and program.</summary>
+public sealed record AdmissionResult(Student Student, Branch Branch, Program Program);
 
 public interface IAdmissionService
 {
     /// <summary>
-    /// Admits a student: snapshots each selected course's name/fee and
-    /// per-course discount/payable, stores student totals, all atomically.
+    /// Admits a student: snapshots each selected course's name/fee and the
+    /// allocated discount/payable (via the pure FeeCalculator rules) and
+    /// stores student totals, all atomically in one transaction.
     /// </summary>
     Task<AdmissionResult> AdmitAsync(AdmitStudentRequest request, CancellationToken cancellationToken = default);
 }

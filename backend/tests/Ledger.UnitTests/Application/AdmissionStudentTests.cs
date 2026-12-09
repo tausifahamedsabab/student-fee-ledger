@@ -208,7 +208,7 @@ public class AdmissionStudentTests
         var fixture = new Fixture();
         var foreign = fixture.AddCourse(1000L, Guid.NewGuid());
         await Assert.ThrowsAsync<DomainException>(() => fixture.Admissions.AdmitAsync(
-            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "0171", [foreign.Id])));
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "01712345678", [foreign.Id])));
         Assert.Empty(fixture.Students.Students);
     }
 
@@ -217,10 +217,10 @@ public class AdmissionStudentTests
     {
         var fixture = new Fixture();
         await Assert.ThrowsAsync<NotFoundException>(() => fixture.Admissions.AdmitAsync(
-            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "0171", [Guid.NewGuid()])));
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "01712345678", [Guid.NewGuid()])));
         var course = fixture.AddCourse(100L);
         await Assert.ThrowsAsync<NotFoundException>(() => fixture.Admissions.AdmitAsync(
-            new AdmitStudentRequest(fixture.Branch.Id, Guid.NewGuid(), "Ayesha", "0171", [course.Id])));
+            new AdmitStudentRequest(fixture.Branch.Id, Guid.NewGuid(), "Ayesha", "01712345678", [course.Id])));
     }
 
     [Fact]
@@ -230,9 +230,57 @@ public class AdmissionStudentTests
         var course = fixture.AddCourse(1000L);
 
         await Assert.ThrowsAsync<ValidationException>(() => fixture.Admissions.AdmitAsync(
-            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "0171", [])));
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "01712345678", [])));
         await Assert.ThrowsAsync<ValidationException>(() => fixture.Admissions.AdmitAsync(
-            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "0171", [course.Id, course.Id])));
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "01712345678", [course.Id, course.Id])));
+    }
+
+    [Theory]
+    [InlineData("0171")]          // too short
+    [InlineData("02712345678")]   // does not start with 01
+    [InlineData("017123456789")]  // 12 digits
+    [InlineData("0171234567A")]   // letter
+    [InlineData("+8801712345678")] // international format, not 11-digit 01...
+    [InlineData("")]              // empty
+    public async Task Admit_InvalidBangladeshMobile_IsRejected(string mobile)
+    {
+        var fixture = new Fixture();
+        var course = fixture.AddCourse(1000L);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => fixture.Admissions.AdmitAsync(
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", mobile, [course.Id])));
+
+        Assert.True(error.Errors.ContainsKey("mobile"));
+        Assert.Empty(fixture.Students.Students);
+    }
+
+    [Theory]
+    [InlineData("01312345678")]
+    [InlineData("01912345678")]
+    public async Task Admit_ValidBangladeshMobile_IsAccepted(string mobile)
+    {
+        var fixture = new Fixture();
+        var course = fixture.AddCourse(1000L);
+
+        var result = await fixture.Admissions.AdmitAsync(
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", mobile, [course.Id]));
+
+        Assert.Equal(mobile, result.Student.Mobile);
+        Assert.Single(fixture.Students.Students);
+    }
+
+    [Fact]
+    public async Task Admit_DiscountWithMoreThanTwoDecimalPlaces_IsRejected()
+    {
+        var fixture = new Fixture();
+        var course = fixture.AddCourse(1000L);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => fixture.Admissions.AdmitAsync(
+            new AdmitStudentRequest(fixture.Branch.Id, fixture.Program.Id, "Ayesha", "01712345678",
+                [course.Id], DiscountPercent: 12.345m)));
+
+        Assert.True(error.Errors.ContainsKey("discountPercent"));
+        Assert.Empty(fixture.Students.Students);
     }
 
     [Fact]
@@ -241,7 +289,7 @@ public class AdmissionStudentTests
         var fixture = new Fixture();
         var course = fixture.AddCourse(10000L);
         var result = await fixture.Admissions.AdmitAsync(new AdmitStudentRequest(
-            fixture.Branch.Id, fixture.Program.Id, "Karim", "0181", [course.Id], DiscountPercent: 10m));
+            fixture.Branch.Id, fixture.Program.Id, "Karim", "01812345678", [course.Id], DiscountPercent: 10m));
         var student = result.Student;
 
         var posted = new Payment(Guid.NewGuid(), student.Id, fixture.Branch.Id, "1230000001", 4000L, Now, Guid.NewGuid().ToString());
