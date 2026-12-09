@@ -1,18 +1,18 @@
-import { useCallback, useMemo, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Search, Users } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { getPrograms, searchStudents } from '../api/services';
-import type { PagedResponse, Student } from '../api/types';
+import { searchStudents } from '../api/services';
+import type { PagedResponse, StudentListItem } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
+import { MSIcon } from '../components/MSIcon';
 import { PageContainer } from '../components/PageContainer';
 import { NoBranchEmptyState } from '../components/StateViews';
-import { StatCard } from '../components/StatCard';
+import { PRIMARY_BUTTON_CLASSES, SECONDARY_BUTTON_CLASSES } from '../components/formClasses';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
-import { formatDhakaDate } from '../utils/dhakaTime';
 import { formatTaka } from '../utils/money';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+const SEARCH_DEBOUNCE_MS = 300;
 
 export function Students() {
   const { selectedBranch, selectedBranchId } = useBranch();
@@ -23,17 +23,20 @@ export function Students() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
 
-  const fetchPrograms = useCallback(async () => {
-    return (await getPrograms({ pageSize: 100 })).items;
-  }, []);
-  const { data: programsData } = useAsyncData(fetchPrograms);
-  const programById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const program of programsData ?? []) map.set(program.id, program.name);
-    return map;
-  }, [programsData]);
+  // Debounced search: typing applies after a short pause (server-side
+  // filtering + paging; never fetched-all-then-filtered locally).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch((current) => {
+        const next = searchInput.trim();
+        return current === next ? current : next;
+      });
+      setPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
-  const fetchStudents = useCallback(async (): Promise<PagedResponse<Student>> => {
+  const fetchStudents = useCallback(async (): Promise<PagedResponse<StudentListItem>> => {
     return searchStudents({
       branchId: selectedBranchId ?? undefined,
       search: appliedSearch || undefined,
@@ -61,96 +64,104 @@ export function Students() {
 
   if (!selectedBranch) {
     return (
-      <PageContainer title="Students" description="Student directory and fee balances.">
+      <PageContainer title="Students" description="All admitted students with their payable, paid and due amounts">
         <NoBranchEmptyState />
       </PageContainer>
     );
   }
 
-  const columns: DataTableColumn<Student>[] = [
+  const columns: DataTableColumn<StudentListItem>[] = [
     {
       key: 'student',
-      header: 'Student',
+      header: 'Student name',
       render: (student) => (
-        <span>
-          <span className="block font-medium text-slate-900">{student.name}</span>
-          <span className="block text-xs text-slate-500">{student.mobile}</span>
+        <span className="flex flex-col">
+          <span className="font-title text-title-sm text-on-surface">{student.name}</span>
+          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">{student.mobile}</span>
         </span>
       ),
     },
     {
       key: 'program',
       header: 'Program',
-      render: (student) => programById.get(student.programId) ?? '—',
+      render: (student) => <span className="font-body text-body-md text-on-surface-variant">{student.programName}</span>,
+    },
+    {
+      key: 'branch',
+      header: 'Admitted branch',
+      render: (student) => (
+        <span className="font-body text-body-md text-on-surface-variant">{student.branchName}</span>
+      ),
     },
     {
       key: 'payable',
       header: 'Total Payable',
       align: 'right',
       render: (student) => (
-        <span className="font-semibold text-slate-900">{formatTaka(student.totalPayable)}</span>
+        <span className="font-mono text-mono-md tabular-nums text-on-surface">{formatTaka(student.totalPayable)}</span>
       ),
     },
     {
-      key: 'created',
-      header: 'Admitted',
+      key: 'paid',
+      header: 'Total Paid',
+      align: 'right',
       render: (student) => (
-        <span className="text-slate-500">{formatDhakaDate(student.createdAtUtc)}</span>
+        <span className="font-mono text-mono-md tabular-nums text-on-surface">{formatTaka(student.totalPaid)}</span>
       ),
     },
     {
-      key: 'action',
-      header: '',
+      key: 'due',
+      header: 'Due',
+      align: 'right',
+      render: (student) =>
+        student.due === 0 ? (
+          <span className="inline-flex items-center rounded-full bg-success-container px-2 py-1 font-label text-label-sm text-on-success-container">
+            Paid
+          </span>
+        ) : student.due < 0 ? (
+          <span className="inline-flex items-center rounded-full bg-secondary-container px-2 py-1 font-label text-label-sm text-on-secondary-container">
+            Credit
+          </span>
+        ) : (
+          <span className="font-mono text-mono-md tabular-nums text-error">{formatTaka(student.due)}</span>
+        ),
+    },
+    {
+      key: 'open',
+      header: <span className="sr-only">Open</span>,
       align: 'right',
       render: (student) => (
         <Link
           to={`/students/${student.id}`}
           onClick={(event) => event.stopPropagation()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          aria-label={`View ${student.name}`}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-low"
         >
-          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-          View
+          <MSIcon name="chevron_right" className="text-[20px]" />
         </Link>
       ),
     },
   ];
 
+  const showingFrom = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
+  const showingTo = (page - 1) * pageSize + students.length;
+
   return (
     <PageContainer
       title="Students"
-      description={`Students of ${selectedBranch.name}, searched and paged by the server.`}
+      description="All admitted students with their payable, paid and due amounts"
       actions={
-        <Link
-          to="/admission"
-          className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500"
-        >
+        <Link to="/admission" className={PRIMARY_BUTTON_CLASSES}>
+          <MSIcon name="person_add" className="text-[18px]" />
           Admit student
         </Link>
       }
     >
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard
-          title="Students found"
-          value={loading ? '…' : String(totalCount)}
-          subtitle={appliedSearch ? `Matching “${appliedSearch}”` : selectedBranch.name}
-          icon={Users}
-          tone="indigo"
-        />
-        <StatCard
-          title="Showing"
-          value={students.length === 0 ? '0' : `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + students.length}`}
-          subtitle={`Page ${page} of ${totalPages}`}
-          icon={Users}
-          tone="sky"
-        />
-        <StatCard title="Branch" value={selectedBranch.code} subtitle={selectedBranch.name} icon={Users} tone="emerald" />
-      </div>
-
-      <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
+      <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:max-w-md sm:flex-1">
+          <MSIcon
+            name="search"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-on-surface-variant"
           />
           <label htmlFor="student-search" className="sr-only">
             Search students by name or mobile
@@ -160,27 +171,20 @@ export function Students() {
             type="search"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search by name or mobile…"
-            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            placeholder="Search by name or mobile number"
+            className="min-h-[40px] w-full rounded-lg border border-outline-variant bg-surface-container-lowest py-2 pl-10 pr-3 font-body text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </div>
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-slate-800"
-        >
-          <Search className="h-4 w-4" aria-hidden="true" />
+        <button type="submit" className={PRIMARY_BUTTON_CLASSES}>
+          <MSIcon name="search" className="text-[18px]" />
           Search
         </button>
-        {appliedSearch ? (
-          <button
-            type="button"
-            onClick={clearSearch}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-          >
+        {appliedSearch || searchInput ? (
+          <button type="button" onClick={clearSearch} className={SECONDARY_BUTTON_CLASSES}>
             Clear
           </button>
         ) : null}
-        <label className="flex items-center gap-2 text-sm text-slate-600">
+        <label className="ml-auto flex items-center gap-2 font-body text-body-md text-on-surface-variant">
           Per page
           <select
             value={pageSize}
@@ -188,7 +192,7 @@ export function Students() {
               setPageSize(Number(event.target.value));
               setPage(1);
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            className="min-h-[40px] rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-2 font-body text-body-md text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
             aria-label="Students per page"
           >
             {PAGE_SIZE_OPTIONS.map((size) => (
@@ -200,49 +204,60 @@ export function Students() {
         </label>
       </form>
 
-      <DataTable
-        columns={columns}
-        rows={students}
-        rowKey={(student) => student.id}
-        caption="Students"
-        loading={loading}
-        error={error}
-        onRetry={reload}
-        onRowClick={(student) => navigate(`/students/${student.id}`)}
-        emptyTitle="No students found"
-        emptyDescription={
-          appliedSearch
-            ? `Nothing matches “${appliedSearch}” in this branch.`
-            : 'Admit the first student to get started.'
-        }
-      />
+      <div className="flex flex-col gap-3">
+        <DataTable
+          columns={columns}
+          rows={students}
+          rowKey={(student) => student.id}
+          caption="Students"
+          loading={loading}
+          error={error}
+          onRetry={reload}
+          onRowClick={(student) => navigate(`/students/${student.id}`)}
+          emptyTitle="No students found"
+          emptyDescription={
+            appliedSearch
+              ? `No student found for ‘${appliedSearch}’. Check the spelling or mobile number, or clear the search filter to view all students.`
+              : 'Admit the first student to get started.'
+          }
+          emptyAction={
+            appliedSearch ? (
+              <button type="button" onClick={clearSearch} className={SECONDARY_BUTTON_CLASSES}>
+                Clear search
+              </button>
+            ) : undefined
+          }
+        />
 
-      <nav aria-label="Students pagination" className="flex items-center justify-between text-sm text-slate-600">
-        <p>
-          Page <span className="font-semibold text-slate-900">{page}</span> of{' '}
-          <span className="font-semibold text-slate-900">{totalPages}</span> · {totalCount} students
-        </p>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={loading || page <= 1}
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            Previous
-          </button>
-          <button
-            type="button"
-            disabled={loading || page >= totalPages}
-            onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Next
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+          <span className="font-body text-body-sm tabular-nums text-on-surface-variant">
+            Showing {showingFrom}–{showingTo} of {totalCount}
+          </span>
+          <nav aria-label="Students pagination" className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={loading || page <= 1}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-1.5 font-label text-label-sm text-on-surface-variant disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <MSIcon name="chevron_left" className="text-[18px]" />
+              Previous
+            </button>
+            <span aria-current="page" className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-primary font-label text-label-sm text-on-primary">
+              {page}
+            </span>
+            <button
+              type="button"
+              disabled={loading || page >= totalPages}
+              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label text-label-sm text-on-surface hover:bg-surface-container-low disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next
+              <MSIcon name="chevron_right" className="text-[18px]" />
+            </button>
+          </nav>
         </div>
-      </nav>
+      </div>
     </PageContainer>
   );
 }
