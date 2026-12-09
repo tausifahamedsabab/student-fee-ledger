@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ledger.Application.Payments;
 using Ledger.Domain.Entities;
 
 namespace Ledger.Api.Contracts;
@@ -31,6 +32,17 @@ public sealed record PaymentReversalResponse(
             reversal.IdempotencyKey);
 }
 
+/// <summary>Student snapshot included in collection responses.</summary>
+public sealed record PaymentStudentResponse(Guid Id, string Name, string Mobile);
+
+/// <summary>Branch snapshot included in collection responses.</summary>
+public sealed record PaymentBranchResponse(Guid Id, string Name, string Code);
+
+/// <summary>
+/// Payment record. On collection responses (POST /api/payments) `Student`,
+/// `Branch`, `TotalPaid`, and `Due` carry the updated money state after
+/// this payment; on plain reads they are null.
+/// </summary>
 public sealed record PaymentResponse(
     Guid Id,
     Guid StudentId,
@@ -41,7 +53,11 @@ public sealed record PaymentResponse(
     DateTimeOffset CreatedAtUtc,
     string IdempotencyKey,
     bool IsReversed,
-    PaymentReversalResponse? Reversal)
+    PaymentReversalResponse? Reversal,
+    PaymentStudentResponse? Student = null,
+    PaymentBranchResponse? Branch = null,
+    long? TotalPaid = null,
+    long? Due = null)
 {
     public static PaymentResponse From(Payment payment)
         => new(
@@ -55,4 +71,18 @@ public sealed record PaymentResponse(
             payment.IdempotencyKey,
             payment.IsReversed,
             payment.Reversal is null ? null : PaymentReversalResponse.From(payment.Reversal));
+
+    public static PaymentResponse From(RecordPaymentResult result)
+    {
+        var response = From(result.Payment);
+        return response with
+        {
+            Student = new PaymentStudentResponse(
+                result.Student.Id, result.Student.Name, result.Student.Mobile),
+            Branch = new PaymentBranchResponse(
+                result.Branch.Id, result.Branch.Name, result.Branch.Code),
+            TotalPaid = result.TotalPaid,
+            Due = result.DueAmount,
+        };
+    }
 }

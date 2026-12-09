@@ -201,6 +201,14 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+22. **B6 payment collection response:** the core collection flow
+    (student lock → due validation → counter allocation → insert, one
+    transaction; idempotent replay incl. concurrent duplicates) already
+    existed from earlier milestones and was verified unchanged. B6
+    enriched `POST /api/payments` responses with student/branch snapshots
+    and the updated `totalPaid`/`due` after the payment (sent on both the
+    201 and replay-200 paths; plain GETs leave them null). No schema,
+    contract-break, or frontend changes.
 21. **Student list/details read models (B5):** `GET /api/students` returns
     a superset list DTO (program/branch names, SQL-computed `totalPaid`
     excluding reversed payments, and calculated `due`) via a single

@@ -9,8 +9,20 @@ public sealed record RecordPaymentRequest(
     string IdempotencyKey,
     DateTimeOffset? ReceivedAtUtc = null);
 
-/// <summary><see cref="IsNew"/> is false when the idempotency key replayed an earlier payment.</summary>
-public sealed record RecordPaymentResult(Payment Payment, bool IsNew);
+/// <summary>
+/// Outcome of a payment collection: the payment (with receipt number),
+/// whether it was newly created (<see cref="IsNew"/> is false when the
+/// idempotency key replayed an earlier payment), and the student's
+/// updated money state after this payment (totalPaid excludes reversed
+/// payments; due = total payable − totalPaid).
+/// </summary>
+public sealed record RecordPaymentResult(
+    Payment Payment,
+    bool IsNew,
+    Student Student,
+    Branch Branch,
+    long TotalPaid,
+    long DueAmount);
 
 public sealed record ReversePaymentRequest(
     Guid PaymentId,

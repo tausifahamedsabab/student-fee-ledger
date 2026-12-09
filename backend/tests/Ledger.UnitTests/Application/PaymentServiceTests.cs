@@ -200,6 +200,10 @@ public class PaymentServiceTests
         Assert.Equal("1230000041", result.Payment.ReceiptNo);
         Assert.Equal(4000L, result.Payment.Amount);
         Assert.Equal(student.Id, result.Payment.StudentId);
+        Assert.Equal(student.Id, result.Student.Id);
+        Assert.Equal("123", result.Branch.Code);
+        Assert.Equal(4000L, result.TotalPaid);
+        Assert.Equal(5000L, result.DueAmount); // payable 9000 - paid 4000
         Assert.Equal(Now, result.Payment.ReceivedAtUtc);
         Assert.Equal(1, fixture.Allocator.CallCount);
         Assert.True(fixture.Allocator.AlwaysCalledInsideTransaction);
@@ -293,6 +297,9 @@ public class PaymentServiceTests
         Assert.False(replay.IsNew);
         Assert.Equal(first.Payment.Id, replay.Payment.Id);
         Assert.Equal(first.Payment.ReceiptNo, replay.Payment.ReceiptNo);
+        Assert.Equal(1000L, replay.TotalPaid);
+        Assert.Equal(8000L, replay.DueAmount);
+        Assert.Equal(student.Id, replay.Student.Id);
         Assert.Equal(1, fixture.Allocator.CallCount);
         Assert.Single(fixture.Payments.Payments);
     }

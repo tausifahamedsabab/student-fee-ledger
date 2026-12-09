@@ -684,6 +684,71 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task PaymentCollection_PartialThenFull_UpdatedTotalsAndReceipts_FailureBurnsNothing()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L, "CollectCourse");
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id], discountPercent: 10m);
+        var student = admission.Student;
+        Assert.Equal(9000L, student.TotalPayable);
+
+        // Overpayment attempt fails BEFORE allocation: no receipt burned.
+        var overpay = await PostPaymentAsync(client, branch.Id, student.Id, 9001L);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, overpay.StatusCode);
+
+        // Partial payment: receipt #1, totals updated in the response itself.
+        var first = await PayAsync(client, branch.Id, student.Id, 4000L);
+        Assert.Equal($"{branch.Code}0000001", first.ReceiptNo);
+        Assert.Equal(4000L, first.Amount);
+        Assert.NotNull(first.Student);
+        Assert.Equal(student.Id, first.Student!.Id);
+        Assert.Equal(student.Name, first.Student.Name);
+        Assert.Equal(student.Mobile, first.Student.Mobile);
+        Assert.NotNull(first.Branch);
+        Assert.Equal(branch.Id, first.Branch!.Id);
+        Assert.Equal(branch.Name, first.Branch.Name);
+        Assert.Equal(branch.Code, first.Branch.Code);
+        Assert.Equal(4000L, first.TotalPaid);
+        Assert.Equal(5000L, first.Due);
+
+        // Completing payment: receipt #2, due fully settled.
+        var second = await PayAsync(client, branch.Id, student.Id, 5000L);
+        Assert.Equal($"{branch.Code}0000002", second.ReceiptNo);
+        Assert.Equal(9000L, second.TotalPaid);
+        Assert.Equal(0L, second.Due);
+
+        // Student list immediately reflects both payments.
+        var list = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&pageSize=100", JsonOptions);
+        var item = Assert.Single(list!.Items, i => i.Id == student.Id);
+        Assert.Equal(9000L, item.TotalPaid);
+        Assert.Equal(0L, item.Due);
+    }
+
+    [Fact]
+    public async Task PaymentCollection_MissingStudent404_WrongBranch422()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var otherBranch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 5000L);
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+
+        var missingStudent = await PostPaymentAsync(client, branch.Id, Guid.NewGuid(), 100L);
+        Assert.Equal(HttpStatusCode.NotFound, missingStudent.StatusCode);
+
+        var wrongBranch = await PostPaymentAsync(client, otherBranch.Id, admission.Student.Id, 100L);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongBranch.StatusCode);
+    }
+
+    [Fact]
     public async Task Payment_ExceedingDue_Is422_AndAfterFullPaymentAnyPaymentIs422()
     {
         using var client = await CreateClientAsync();

@@ -60,7 +60,7 @@ public sealed class PaymentService : IPaymentService
                 if (existing is not null)
                 {
                     EnsureSamePaymentPayload(existing, request);
-                    return new RecordPaymentResult(existing, IsNew: false);
+                    return await BuildResultAsync(existing, isNew: false, totalPaidOverride: null, ct);
                 }
 
                 // Lock the student row first: concurrent payments for the same
@@ -103,7 +103,13 @@ public sealed class PaymentService : IPaymentService
 
                 await _payments.AddAsync(payment, ct);
                 await _unitOfWork.SaveChangesAsync(ct);
-                return new RecordPaymentResult(payment, IsNew: true);
+                return new RecordPaymentResult(
+                    payment,
+                    IsNew: true,
+                    student,
+                    branch,
+                    TotalPaid: checked(netPaid + request.Amount),
+                    DueAmount: student.GetDueAmount(checked(netPaid + request.Amount)));
             }, cancellationToken);
         }
         catch (DuplicateKeyException)
@@ -115,11 +121,32 @@ public sealed class PaymentService : IPaymentService
             if (existing is not null)
             {
                 EnsureSamePaymentPayload(existing, request);
-                return new RecordPaymentResult(existing, IsNew: false);
+                return await BuildResultAsync(existing, isNew: false, totalPaidOverride: null, cancellationToken);
             }
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// Builds the collection result for an existing payment (replay paths):
+    /// loads student/branch and the current net-paid total (reversed
+    /// payments excluded) and derives the due from the stored payable.
+    /// </summary>
+    private async Task<RecordPaymentResult> BuildResultAsync(
+        Payment payment,
+        bool isNew,
+        long? totalPaidOverride,
+        CancellationToken cancellationToken)
+    {
+        var student = await _students.GetByIdAsync(payment.StudentId, cancellationToken)
+            ?? throw new NotFoundException("Student", payment.StudentId);
+        var branch = await _branches.GetByIdAsync(payment.BranchId, cancellationToken)
+            ?? throw new NotFoundException("Branch", payment.BranchId);
+        var totalPaid = totalPaidOverride
+            ?? await _payments.GetNetPaidAmountByStudentAsync(payment.StudentId, cancellationToken);
+        return new RecordPaymentResult(
+            payment, isNew, student, branch, totalPaid, student.GetDueAmount(totalPaid));
     }
 
     public async Task<ReversePaymentResult> ReversePaymentAsync(ReversePaymentRequest request, CancellationToken cancellationToken = default)
@@ -148,16 +175,30 @@ public sealed class PaymentService : IPaymentService
                 var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, ct);
                 if (existing is not null)
                 {
-                    if (existing.PaymentId != request.PaymentId)
-                    {
-                        throw new ConflictException("Idempotency key was already used for a different reversal.");
-                    }
-
-                    return new ReversePaymentResult(existing, IsNew: false);
+                    return ReplayExistingReversal(existing, request);
                 }
 
                 var payment = await _payments.GetByIdAsync(request.PaymentId, ct)
                     ?? throw new NotFoundException("Payment", request.PaymentId);
+
+                if (payment.IsReversed)
+                {
+                    // Lost a concurrent duplicate race: the winner reversed
+                    // this payment and committed between the pre-check above
+                    // and the payment load, so the pre-check missed it.
+                    // Look the reversal up again by our idempotency key
+                    // before rejecting: a matching key replays the winner's
+                    // reversal, a key used for a different payment conflicts,
+                    // and no match means another key already reversed this
+                    // payment (preserve the already-reversed rejection).
+                    var raced = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, ct);
+                    if (raced is not null)
+                    {
+                        return ReplayExistingReversal(raced, request);
+                    }
+
+                    throw new DomainException("This payment has already been reversed.");
+                }
 
                 // Full reversal only; CreateForPayment also guards repeat reversal.
                 var reversal = PaymentReversal.CreateForPayment(
@@ -179,12 +220,7 @@ public sealed class PaymentService : IPaymentService
             var existing = await _payments.GetReversalByIdempotencyKeyAsync(request.IdempotencyKey, cancellationToken);
             if (existing is not null)
             {
-                if (existing.PaymentId != request.PaymentId)
-                {
-                    throw new ConflictException("Idempotency key was already used for a different reversal.");
-                }
-
-                return new ReversePaymentResult(existing, IsNew: false);
+                return ReplayExistingReversal(existing, request);
             }
 
             var payment = await _payments.GetByIdAsync(request.PaymentId, cancellationToken);
@@ -258,6 +294,22 @@ public sealed class PaymentService : IPaymentService
         {
             throw new ValidationException(errors);
         }
+    }
+
+    /// <summary>
+    /// Replays an existing reversal for an idempotency key. The reversal
+    /// payload identity is the payment it reverses: the same key for a
+    /// different payment is a conflict (existing behaviour); the same key
+    /// for the same payment returns the original reversal unchanged.
+    /// </summary>
+    private static ReversePaymentResult ReplayExistingReversal(PaymentReversal existing, ReversePaymentRequest request)
+    {
+        if (existing.PaymentId != request.PaymentId)
+        {
+            throw new ConflictException("Idempotency key was already used for a different reversal.");
+        }
+
+        return new ReversePaymentResult(existing, IsNew: false);
     }
 
     private static void EnsureSamePaymentPayload(Payment existing, RecordPaymentRequest request)

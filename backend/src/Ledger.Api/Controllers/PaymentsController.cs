@@ -29,8 +29,8 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
             cancellationToken);
 
         return result.IsNew
-            ? CreatedAtAction(nameof(GetById), new { id = result.Payment.Id }, PaymentResponse.From(result.Payment))
-            : Ok(PaymentResponse.From(result.Payment));
+            ? CreatedAtAction(nameof(GetById), new { id = result.Payment.Id }, PaymentResponse.From(result))
+            : Ok(PaymentResponse.From(result));
     }
 
     [HttpGet]
