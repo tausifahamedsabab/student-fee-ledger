@@ -35,7 +35,7 @@ public sealed class StudentsController(IStudentService students, IAdmissionServi
     }
 
     [HttpGet]
-    public async Task<ActionResult<PagedResponse<StudentResponse>>> List(
+    public async Task<ActionResult<PagedResponse<StudentListItemResponse>>> List(
         [FromQuery] Guid? branchId = null,
         [FromQuery] Guid? programId = null,
         [FromQuery] string? search = null,
@@ -44,7 +44,7 @@ public sealed class StudentsController(IStudentService students, IAdmissionServi
         CancellationToken cancellationToken = default)
     {
         var result = await students.SearchAsync(branchId, programId, search, page, pageSize, cancellationToken);
-        return Ok(PagedResponse<StudentResponse>.From(result, StudentResponse.From));
+        return Ok(PagedResponse<StudentListItemResponse>.From(result, StudentListItemResponse.From));
     }
 
     /// <summary>Student with snapshotted courses, net paid and calculated due.</summary>

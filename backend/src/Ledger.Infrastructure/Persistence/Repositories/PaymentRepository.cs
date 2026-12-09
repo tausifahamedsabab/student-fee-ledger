@@ -1,4 +1,5 @@
 using Ledger.Application.Persistence.Repositories;
+using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,7 +46,25 @@ public sealed class PaymentRepository : IPaymentRepository
             .Include(x => x.Reversal)
             .Where(x => x.StudentId == studentId)
             .OrderByDescending(x => x.ReceivedAtUtc)
-            .ThenByDescending(x => x.ReceiptNo)
+            .ThenByDescending(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<PaymentHistoryItem>> ListHistoryByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
+        => await _context.Payments
+            .AsNoTracking()
+            .Where(x => x.StudentId == studentId)
+            .OrderByDescending(x => x.ReceivedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .Select(p => new PaymentHistoryItem(
+                p.Id,
+                p.ReceiptNo,
+                p.Amount,
+                p.ReceivedAtUtc,
+                p.BranchId,
+                p.Branch.Name,
+                p.Reversal != null,
+                p.Reversal != null ? p.Reversal.Reason : null,
+                p.Reversal != null ? p.Reversal.ReversedAtUtc : (DateTimeOffset?)null))
             .ToListAsync(cancellationToken);
 
     public async Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)

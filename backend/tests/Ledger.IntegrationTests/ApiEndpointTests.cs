@@ -485,6 +485,133 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task StudentsList_SearchPaginationProgramBranchAndMoney()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L, "ListCourse");
+
+        var s1 = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+        var s2 = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+        var s3 = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
+
+        // s2 pays 3000 (due 7000); s3 pays 2000 then reverses (due back to 10000).
+        await PayAsync(client, branch.Id, s2.Student.Id, 3000L);
+        var s3Payment = await PayAsync(client, branch.Id, s3.Student.Id, 2000L);
+        var reversal = await PostReversalAsync(client, s3Payment.Id);
+        Assert.Equal(HttpStatusCode.Created, reversal.StatusCode);
+
+        // Pagination metadata + created-descending order (newest first).
+        var page1 = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&page=1&pageSize=2", JsonOptions);
+        Assert.Equal(3, page1!.TotalCount);
+        Assert.Equal(2, page1.TotalPages);
+        Assert.Equal(2, page1.Items.Count);
+        Assert.Equal(s3.Student.Id, page1.Items[0].Id);
+
+        var page2 = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&page=2&pageSize=2", JsonOptions);
+        var page2Item = Assert.Single(page2!.Items);
+        Assert.Equal(s1.Student.Id, page2Item.Id);
+
+        // Money fields computed in SQL (reversed payment excluded).
+        var all = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&pageSize=100", JsonOptions);
+        var item2 = Assert.Single(all!.Items, i => i.Id == s2.Student.Id);
+        Assert.Equal(program.Id, item2.ProgramId);
+        Assert.False(string.IsNullOrWhiteSpace(item2.ProgramName));
+        Assert.Equal(branch.Name, item2.BranchName);
+        Assert.Equal(10000L, item2.TotalPayable);
+        Assert.Equal(3000L, item2.TotalPaid);
+        Assert.Equal(7000L, item2.Due);
+
+        var item3 = Assert.Single(all.Items, i => i.Id == s3.Student.Id);
+        Assert.Equal(0L, item3.TotalPaid);
+        Assert.Equal(10000L, item3.Due);
+
+        var item1 = Assert.Single(all.Items, i => i.Id == s1.Student.Id);
+        Assert.Equal(0L, item1.TotalPaid);
+        Assert.Equal(10000L, item1.Due);
+
+        // Case-insensitive name search (partial, lower-cased input).
+        var byName = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&search={Uri.EscapeDataString(s2.Student.Name.ToLowerInvariant())}&pageSize=100",
+            JsonOptions);
+        Assert.Equal(1, byName!.TotalCount);
+        Assert.Equal(s2.Student.Id, byName.Items[0].Id);
+
+        // Partial mobile search matches all three (shared helper mobile).
+        var byMobile = await client.GetFromJsonAsync<PagedResponse<StudentListItemResponse>>(
+            $"/api/students?branchId={branch.Id}&search=0170000&pageSize=100",
+            JsonOptions);
+        Assert.Equal(3, byMobile!.TotalCount);
+
+        // Invalid paging -> 400 with field errors.
+        foreach (var query in new[] { "page=0", "page=-1", "pageSize=0", "pageSize=101" })
+        {
+            var bad = await client.GetAsync($"/api/students?{query}");
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task StudentDetails_IncludesSnapshotsHistoryAndCalculatedDue()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L, "DetailCourse");
+        var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id], discountPercent: 10m);
+        var student = admission.Student;
+        Assert.Equal(9000L, student.TotalPayable);
+
+        var receivedAt = DateTimeOffset.UtcNow;
+        var posted = await PayAsync(client, branch.Id, student.Id, 4000L, receivedAtUtc: receivedAt);
+        var toReverse = await PayAsync(client, branch.Id, student.Id, 3000L, receivedAtUtc: receivedAt.AddHours(1));
+        var reversalResponse = await PostReversalAsync(client, toReverse.Id);
+        Assert.Equal(HttpStatusCode.Created, reversalResponse.StatusCode);
+
+        var details = await client.GetFromJsonAsync<StudentDetailsResponse>(
+            $"/api/students/{student.Id}", JsonOptions);
+        Assert.NotNull(details);
+        Assert.Equal(9000L, details!.Student.TotalPayable);
+        Assert.Equal(4000L, details.NetPaidAmount);
+        Assert.Equal(4000L, details.TotalPaid);
+        Assert.Equal(5000L, details.DueAmount);
+        Assert.Equal(5000L, details.Due);
+
+        var snapshot = Assert.Single(details.Courses);
+        Assert.Equal(course.Id, snapshot.CourseId);
+        Assert.Equal(10000L, snapshot.FeeAmount);
+        Assert.Equal(1000L, snapshot.DiscountAmount);
+        Assert.Equal(9000L, snapshot.PayableAmount);
+
+        // History: newest first, reversed payment visible with reason/time/branch.
+        Assert.Equal(2, details.Payments.Count);
+        Assert.True(details.Payments[0].ReceivedAtUtc >= details.Payments[1].ReceivedAtUtc);
+        var reversedItem = Assert.Single(details.Payments, p => p.Id == toReverse.Id);
+        Assert.True(reversedItem.IsReversed);
+        Assert.Equal("Correction", reversedItem.ReversalReason);
+        Assert.NotNull(reversedItem.ReversedAtUtc);
+        Assert.Equal(branch.Id, reversedItem.BranchId);
+        Assert.Equal(branch.Name, reversedItem.BranchName);
+        Assert.Equal($"{branch.Code}0000002", reversedItem.ReceiptNo);
+
+        var postedItem = Assert.Single(details.Payments, p => p.Id == posted.Id);
+        Assert.False(postedItem.IsReversed);
+        Assert.Null(postedItem.ReversalReason);
+        Assert.Null(postedItem.ReversedAtUtc);
+
+        var missing = await client.GetAsync($"/api/students/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
     public async Task PaymentAndReversal_FullFlow_SecondReversalIs422_AndReplayIs200()
     {
         using var client = await CreateClientAsync();

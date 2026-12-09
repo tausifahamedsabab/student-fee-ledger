@@ -102,11 +102,11 @@ public class AdmissionStudentTests
         public Task<Student?> LockByIdAsync(Guid id, CancellationToken cancellationToken = default)
             => GetByIdAsync(id, cancellationToken);
 
-        public Task<(IReadOnlyList<Student> Items, int TotalCount)> SearchAsync(
+        public Task<(IReadOnlyList<StudentListItemDto> Items, int TotalCount)> SearchListAsync(
             Guid? branchId, Guid? programId, string? searchTerm, int skip, int take,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<(IReadOnlyList<Student>, int)>((
-                Students.Values.ToList(), Students.Count));
+            => Task.FromResult<(IReadOnlyList<StudentListItemDto>, int)>((
+                [], Students.Count));
     }
 
     private sealed class FakePaymentRepository : IPaymentRepository
@@ -134,6 +134,9 @@ public class AdmissionStudentTests
         public Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<Payment>>(Payments.Where(p => p.StudentId == studentId).ToList());
 
+
+        public Task<IReadOnlyList<Ledger.Application.Students.PaymentHistoryItem>> ListHistoryByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Ledger.Application.Students.PaymentHistoryItem>>([]);
         public Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.Where(p => p.StudentId == studentId && !p.IsReversed).Sum(p => p.Amount));
 

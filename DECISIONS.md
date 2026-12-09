@@ -201,3 +201,12 @@ List responses use the envelope
     kept for compatibility and shares the same service. Admission
     responses now include branch, program, course breakdown, and
     `initialDueAmount` (= server total payable).
+21. **Student list/details read models (B5):** `GET /api/students` returns
+    a superset list DTO (program/branch names, SQL-computed `totalPaid`
+    excluding reversed payments, and calculated `due`) via a single
+    EF projection with database paging (created_at desc, then id) —
+    no payment rows are materialized to compute totals. Page/pageSize are
+    validated (400) rather than clamped on this endpoint only. Student
+    details add a payment-history projection (received_at desc, id desc;
+    branch name, reversal reason/timestamp) alongside the existing
+    snapshot/totals fields, which remain for frontend compatibility.

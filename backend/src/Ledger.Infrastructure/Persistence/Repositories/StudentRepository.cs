@@ -1,4 +1,5 @@
 using Ledger.Application.Persistence.Repositories;
+using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,7 +30,7 @@ public sealed class StudentRepository : IStudentRepository
             .FromSqlInterpolated($"SELECT * FROM students WHERE id = {id} FOR UPDATE")
             .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<(IReadOnlyList<Student> Items, int TotalCount)> SearchAsync(
+    public async Task<(IReadOnlyList<StudentListItemDto> Items, int TotalCount)> SearchListAsync(
         Guid? branchId,
         Guid? programId,
         string? searchTerm,
@@ -58,11 +59,31 @@ public sealed class StudentRepository : IStudentRepository
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
+
+        // Fully SQL-translated projection: program/branch names via joins and
+        // totalPaid = SUM(non-reversed payments) computed in the database;
+        // paging happens before projection materialization. No payment rows
+        // are loaded into memory.
         var items = await query
-            .OrderBy(s => s.Name)
+            .OrderByDescending(s => s.CreatedAtUtc)
             .ThenBy(s => s.Id)
             .Skip(skip)
             .Take(take)
+            .Select(s => new StudentListItemDto(
+                s.Id,
+                s.Name,
+                s.Mobile,
+                s.ProgramId,
+                s.Program.Name,
+                s.BranchId,
+                s.Branch.Name,
+                s.DiscountPercent,
+                s.TotalFee,
+                s.TotalDiscount,
+                s.TotalPayable,
+                s.Payments.Where(p => p.Reversal == null).Sum(p => (long?)p.Amount) ?? 0L,
+                s.TotalPayable - (s.Payments.Where(p => p.Reversal == null).Sum(p => (long?)p.Amount) ?? 0L),
+                s.CreatedAtUtc))
             .ToListAsync(cancellationToken);
 
         return (items, totalCount);

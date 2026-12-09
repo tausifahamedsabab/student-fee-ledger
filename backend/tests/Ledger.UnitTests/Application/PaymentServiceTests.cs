@@ -84,11 +84,11 @@ public class PaymentServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<(IReadOnlyList<Student> Items, int TotalCount)> SearchAsync(
+        public Task<(IReadOnlyList<Ledger.Application.Students.StudentListItemDto> Items, int TotalCount)> SearchListAsync(
             Guid? branchId, Guid? programId, string? searchTerm, int skip, int take,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<(IReadOnlyList<Student>, int)>((
-                Students.Values.ToList(), Students.Count));
+            => Task.FromResult<(IReadOnlyList<Ledger.Application.Students.StudentListItemDto>, int)>((
+                [], Students.Count));
     }
 
     private sealed class FakeBranchRepository : IBranchRepository
@@ -139,6 +139,9 @@ public class PaymentServiceTests
         public Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<Payment>>(
                 Payments.Values.Where(p => p.StudentId == studentId).ToList());
+
+        public Task<IReadOnlyList<Ledger.Application.Students.PaymentHistoryItem>> ListHistoryByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Ledger.Application.Students.PaymentHistoryItem>>([]);
 
         public Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Payments.Values

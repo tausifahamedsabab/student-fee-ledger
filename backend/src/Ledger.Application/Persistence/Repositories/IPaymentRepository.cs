@@ -1,3 +1,4 @@
+using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 
 namespace Ledger.Application.Persistence.Repositories;
@@ -19,6 +20,13 @@ public interface IPaymentRepository
 
     /// <returns>Payments of a student including reversals, newest first.</returns>
     Task<IReadOnlyList<Payment>> ListByStudentAsync(Guid studentId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Payment history rows for a student (branch name and reversal info
+    /// projected in SQL), ordered by received_at descending, then id
+    /// descending. Reversed payments are included.
+    /// </summary>
+    Task<IReadOnlyList<PaymentHistoryItem>> ListHistoryByStudentAsync(Guid studentId, CancellationToken cancellationToken = default);
 
     /// <returns>SUM of non-reversed payment amounts for the student, whole Taka.</returns>
     Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default);

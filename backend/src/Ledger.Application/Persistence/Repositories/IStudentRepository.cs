@@ -1,3 +1,4 @@
+using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 
 namespace Ledger.Application.Persistence.Repositories;
@@ -16,8 +17,13 @@ public interface IStudentRepository
     /// </summary>
     Task<Student?> LockByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
-    /// <summary>Searches by name or mobile (case-insensitive substring).</summary>
-    Task<(IReadOnlyList<Student> Items, int TotalCount)> SearchAsync(
+    /// <summary>
+    /// Searches by name or mobile (case-insensitive substring) and projects
+    /// list rows — program/branch names plus SQL-computed totalPaid
+    /// (non-reversed payments only) and due — paged in the database,
+    /// ordered by created_at descending, then id.
+    /// </summary>
+    Task<(IReadOnlyList<StudentListItemDto> Items, int TotalCount)> SearchListAsync(
         Guid? branchId,
         Guid? programId,
         string? searchTerm,

@@ -17,7 +17,7 @@ public sealed class StudentService : IStudentService
         _payments = payments ?? throw new ArgumentNullException(nameof(payments));
     }
 
-    public async Task<PagedResult<Student>> SearchAsync(
+    public async Task<PagedResult<StudentListItemDto>> SearchAsync(
         Guid? branchId = null,
         Guid? programId = null,
         string? searchTerm = null,
@@ -25,10 +25,26 @@ public sealed class StudentService : IStudentService
         int? pageSize = null,
         CancellationToken cancellationToken = default)
     {
+        var errors = new Dictionary<string, string[]>();
+        if (page.HasValue && page.Value < 1)
+        {
+            errors["page"] = ["Page must be greater than or equal to 1."];
+        }
+
+        if (pageSize.HasValue && (pageSize.Value < 1 || pageSize.Value > Pagination.MaxPageSize))
+        {
+            errors["pageSize"] = [$"Page size must be between 1 and {Pagination.MaxPageSize}."];
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
         var paging = Pagination.Normalize(page, pageSize);
-        var (items, totalCount) = await _students.SearchAsync(
+        var (items, totalCount) = await _students.SearchListAsync(
             branchId, programId, searchTerm, paging.Skip, paging.Take, cancellationToken);
-        return new PagedResult<Student>(items, totalCount, paging.Page, paging.PageSize);
+        return new PagedResult<StudentListItemDto>(items, totalCount, paging.Page, paging.PageSize);
     }
 
     public async Task<Student> GetAsync(Guid id, CancellationToken cancellationToken = default)
@@ -46,6 +62,7 @@ public sealed class StudentService : IStudentService
     {
         var student = await GetAsync(id, cancellationToken);
         var netPaid = await _payments.GetNetPaidAmountByStudentAsync(id, cancellationToken);
-        return new StudentDetailsResult(student, netPaid, student.GetDueAmount(netPaid));
+        var history = await _payments.ListHistoryByStudentAsync(id, cancellationToken);
+        return new StudentDetailsResult(student, netPaid, student.GetDueAmount(netPaid), history);
     }
 }
