@@ -1,102 +1,77 @@
 # AI usage record
 
-This project was built with AI assistance (Muse Spark via OpenCode),
-directed task‑by‑task by a human using a series of written specifications.
-This file records what the AI did, how it was verified, and its limits.
+This project was built with AI assistance (Muse Spark via OpenCode; design
+slides supplied externally, produced with Google Stitch), directed
+task-by-task by a human using written specifications. This file records what
+the tools were used for, how the work was verified, and the mistakes that
+were caught. Detail lives in `notes/ai-mistakes.md`; architecture rationale
+lives in `DECISIONS.md`.
 
-## What the AI implemented
+## Tools
 
-1. **Frontend foundation** — React 18/TypeScript/Vite/Tailwind dashboard
-   (Setup, Admission, Students, StudentDetails, DailyCollection pages;
-   reusable components; `BranchContext`; API client/types/error mapping;
-   integer‑Taka money and Asia/Dhaka time utilities). Initially built
-   against mock data because no backend endpoints existed yet, with the
-   assumed contract documented in code.
-2. **Backend domain foundation** — Domain entities, `FeeCalculator`
-   (AwayFromZero decimal discount rounding), `DhakaDay`, Application
-   repository/UoW/payment‑service abstractions, EF Core configurations +
-   `LedgerDbContext` (including the payment‑immutability guard),
-   transactional receipt‑number allocator (`UPDATE … RETURNING`), the
-   `InitialCreate` migration, and unit + live‑PostgreSQL integration tests.
-3. **Docker infrastructure** — root `docker-compose.yml` (PostgreSQL 17,
-   Redis 7 with AOF, API waiting on healthchecks), multi‑stage .NET 10
-   `backend/Ledger.Api/Dockerfile` (moved there in B10), root `.env.example`, `.dockerignore`.
-4. **Backend REST API** — Application services for branches, courses,
-   admissions, students, enrollments, payments/reversals and the daily
-   collection report; thin controllers with DTOs; RFC 7807 error mapping
-   (400/404/409/422); API integration tests and design decisions in
-   `DECISIONS.md`.
-5. **Frontend–backend integration** — frontend types/services rewritten to
-   the real backend contracts, mock data deleted, all pages wired to live
-   endpoints (including payment collection/reversal), CORS added to the
-   API, Vitest unit tests for frontend utilities.
-6. **Final audit & production‑readiness pass** — requirements/security
-   review, dead‑scaffolding removal (template WeatherForecast endpoint,
-   unused frontend assets/services/exports), localhost‑only port binding,
-   placeholder‑credential alignment, concurrent‑reversal and
-   credit‑balance tests, full verification, and the commit/push.
-7. **Production deployment & CI/CD** — health endpoints
-   (`/health/live`, `/health/ready`), environment‑only credentials,
-   opt‑in startup migrations, explicit CORS origin env var,
-   `docker-compose.prod.yml`, Vercel configuration for the frontend
-   (SPA rewrite, build‑time API URL), and a GitHub Actions workflow
-   (backend build/tests with a PostgreSQL service, frontend
-   lint/test/build, Compose validation, API image build). Verified by
-   running the production Compose stack with a fresh database
-   (auto‑migration, health, CORS allow/deny all observed live) — no
-   cloud deployment was performed or automated.
-8. **Playwright end‑to‑end browser tests** — Chromium (desktop + mobile)
-   journeys against the real Docker stack covering navigation, setup,
-   admission, payment/reversal, daily collection, validation/empty
-   states, duplicate-submit prevention and responsive drawer; fixed two
-   real bugs found by the suite (page unmount on branch reload eating
-   success feedback; branch list truncation at 100). Wired into CI with
-   failure screenshot/trace artifacts. Verified locally: 24/24 browser
-   tests pass (12 workflows × 2 projects).
-9. **Required‑schema alignment** — the final mandated database design
-   (programs/student_courses snapshots replacing enrollments,
-   `CHAR(3)` branch codes, `CHAR(10)` receipt numbers, idempotency keys,
-   lock‑protected due validation) was implemented across Domain,
-   Application, EF configurations/migration, REST API and frontend,
-   with the pre‑production migration baseline replaced after confirming
-   dev databases held only generated test data. Verified with 89 unit
-   tests, 18 live‑PostgreSQL integration tests (concurrent payments,
-   idempotent replays, duplicate reversals, due limits), and curl
-   workflows on both dev and production Compose stacks.
+- **OpenCode** (Muse Spark) — code implementation, test writing/debugging,
+  running the verification suites, and documentation drafting.
+- **Google Stitch** — the supplied design-reference slides
+  (`design-reference/`, untracked) and design-system guideline that the
+  frontend was aligned to. No Stitch-generated code was committed; the
+  React implementation was written against the slides.
 
-## How the work was verified
+## Use cases
 
-Every claim above was checked by execution, not just inspection:
-`dotnet build`, backend unit tests and live‑PostgreSQL integration tests
-(run against Docker PostgreSQL, including concurrency tests for receipt
-allocation and reversals), frontend `tsc` strict build, ESLint, Vitest,
-production Vite build, `docker compose config/build/up` with healthchecks,
-applying the EF migration to the Docker database, and curl‑driven
-end‑to‑end workflows against the containerized API mirroring the UI
-payloads. Failures found during verification (e.g. duplicate route names,
-record validation attributes, a missing CORS policy) were fixed and
-re‑verified rather than skipped.
+- **Project scaffolding and boilerplate** — initial React/Vite frontend
+  foundation and the .NET Clean Architecture (Domain/Application/
+  Infrastructure/Api) skeleton, EF Core configurations, and Docker files.
+- **Backend implementation assistance** — setup/admission/student/payment/
+  reversal/daily-report services, transactional receipt allocation,
+  idempotency and locking design, RFC 7807 error mapping, Redis list cache.
+- **Test creation and debugging** — backend unit tests, live-PostgreSQL
+  concurrency/integration suites (B9 roadmap scenarios), Playwright E2E
+  workflows, and CI-failure diagnosis (e.g. the reversal read-after-commit
+  race fixed in `f816af7`).
+- **Frontend UI implementation** — first build against assumed contracts
+  (later replaced by the real API), mock-data removal during integration,
+  and the final “Dhaka Ledger” design alignment of all five pages.
+- **Documentation assistance** — this file, `DECISIONS.md`, `README.md`, and
+  the audit/supporting docs, drafted from verified source state.
 
-## Human role
+## Mistakes and verification
 
-The human authored the task specifications (including the project rules in
-`AGENTS.md`), reviewed intermediate reports, asked verification questions
-(e.g. whether earlier milestones were complete), and directed each next
-phase. Final code review and any deployment decisions remain the human's
-responsibility.
+AI-generated mistakes did occur and were caught by execution, not by
+inspection alone. The verified incidents — per-line discount rounding,
+the concurrent-reversal race, branch-code contract drift, frontend/backend
+DTO drift, a self-inflicted invalid date format in a new test, and
+duplicate-accessible-name/feedback collisions in the UI — are recorded
+chronologically in `notes/ai-mistakes.md` with detection and fixes.
 
-## Known limitations (honest record)
+Every milestone was verified by running the relevant suites: `dotnet build`,
+backend unit + live integration tests (environment-gated; counts checked,
+since unset env vars make integration tests no-ops), frontend
+`tsc`/ESLint/Vitest/production build, Docker health checks, and Playwright
+E2E against the real stack. The final full-project audit (December 2026,
+commit `8fb3330`) re-verified the whole repository read-only: backend
+148 unit + 53 live integration tests, frontend 19 unit tests, E2E 28/28 —
+recorded as a point-in-time snapshot in `README.md`, not a guarantee.
 
-- No automated browser click‑through test was performed; UI workflows were
-  verified at the API level with the same payloads the UI sends, plus the
-  dev/production servers serving the app.
-- No authentication/authorization was implemented — it was not required by
-  the assignment; do not expose this API beyond localhost without adding it.
-- Committed configuration contains development‑only placeholder credentials
-  (matching `.env.example`); real deployments must supply secrets via the
-  environment.
-- The frontend admission screen shows a clearly labelled fee *preview*
-  before submission; authoritative totals always come from the server.
-- Some work happened in parallel sessions against the same working tree
-  (e.g. the backend domain foundation appeared while the frontend was
-  being built); the audit reconciled both against `AGENTS.md`.
+**Lessons carried forward**
+
+- Backend DTOs/controllers are the contract source of truth; frontend types
+  drift silently unless re-checked against them (§21/§26 alignment work).
+- Concurrency bugs hide behind sequential/unit tests; post-lock re-reads and
+  live-PostgreSQL races are required to surface them.
+- Money allocation must start from the rounded total (largest remainder),
+  not per-line rounding, or line items stop summing to the total.
+- Environment-gated tests can “pass” without running — always confirm the
+  reported test count matches the suite size.
+- Playwright strict mode is a useful tripwire for duplicate accessible
+  names and duplicated user feedback.
+
+## Human role and limitations
+
+The human authored the task specifications (including `AGENTS.md`), reviewed
+intermediate reports, and directed each phase; final review and deployment
+decisions remain the human's responsibility. Known limitations: no
+authentication/authorization is implemented (see `DECISIONS.md` §10 and
+“Production Improvements”); the frontend admission fee preview is
+non-authoritative (server totals always win); committed configuration
+contains development-only placeholder credentials matching
+`.env.example`.

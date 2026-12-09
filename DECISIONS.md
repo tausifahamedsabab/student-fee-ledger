@@ -4,34 +4,42 @@
 
 Base route prefix: `/api`. Money is exchanged as JSON numbers that are
 always whole-Taka integers (`long` on the server); discount percentages are
-JSON numbers bound to `decimal`. Enum values (`PaymentMethod`,
-`EnrollmentStatus`) are exchanged as names via `JsonStringEnumConverter`.
+JSON numbers bound to `decimal`. Enum values are exchanged as names via
+`JsonStringEnumConverter`. Errors are RFC 7807 ProblemDetails
+(400/404/409/422 — see §5). The current surface (the enrollment model from
+the first implementation was replaced by §15; per-endpoint details live in
+the controllers/DTOs under `backend/src/Ledger.Api/`):
 
 | Endpoint | Purpose | Success |
 | --- | --- | --- |
 | `POST /api/branches` | Create branch (+ its receipt counter, same transaction) | 201 |
-| `GET /api/branches?activeOnly=&page=&pageSize=` | List branches | 200 paged |
+| `GET /api/branches?page=&pageSize=` | List branches (cached, §18) | 200 paged |
 | `GET /api/branches/{id}` | Get branch | 200 |
-| `POST /api/courses` | Create course for a branch | 201 |
-| `GET /api/courses?branchId=&activeOnly=&page=&pageSize=` | List courses | 200 paged |
+| `GET /api/branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection, canonical route (§26) | 200 |
+| `POST /api/programs` | Create program + courses atomically (§18) | 201 |
+| `GET /api/programs?page=&pageSize=` | List programs with embedded courses (cached, §18) | 200 paged |
+| `GET /api/programs/{id}` | Get program with courses | 200 |
+| `POST /api/courses` | Create course (`feeAmount`) | 201 |
+| `GET /api/courses?programId=&page=&pageSize=` | List courses | 200 paged |
 | `GET /api/courses/{id}` | Get course | 200 |
-| `POST /api/admissions` | Admit student + first enrollment (fee snapshots) atomically | 201 |
-| `GET /api/students?branchId=&search=&page=&pageSize=` | Search students (name/code/phone) | 200 paged |
-| `GET /api/students/{id}` | Student details incl. enrollments + net-paid/outstanding | 200 |
-| `POST /api/enrollments` | Enroll an existing student in courses | 201 |
-| `GET /api/enrollments?studentId=&branchId=&status=&page=&pageSize=` | List enrollments | 200 paged |
-| `GET /api/enrollments/{id}` | Get enrollment with courses + computed totals | 200 |
-| `POST /api/enrollments/{id}/courses` | Add a course (snapshots current fee) | 201 |
-| `POST /api/enrollments/{id}/cancel` | Cancel enrollment | 200 |
-| `POST /api/payments` | Record payment (transactional gapless receipt number) | 201 |
-| `GET /api/payments?enrollmentId=` | List payments of an enrollment | 200 |
+| `PATCH /api/courses/{id}` | Update current fee only (`{fee}`); snapshots untouched (§18) | 200 |
+| `POST /api/students` | Admit student (§20) | 201 |
+| `POST /api/admissions` | Admission alias — same service (§20) | 201 |
+| `GET /api/students?branchId=&programId=&search=&page=&pageSize=` | Search/list projection (§21) | 200 paged |
+| `GET /api/students/{id}` | Student details + payment history (§21) | 200 |
+| `POST /api/payments` | Record payment (201 new / 200 idempotent replay) (§15, §22) | 201/200 |
+| `GET /api/payments?studentId=` | List payments by student (400 without `studentId`) | 200 |
 | `GET /api/payments/{id}` | Get payment (incl. reversal if any) | 200 |
-| `POST /api/payments/{id}/reversals` | Fully reverse a payment (original row untouched) | 201 |
-| `GET /api/reports/daily-collection?branchId=&date=YYYY-MM-DD` | Daily collection for a Dhaka business day | 200 |
+| `POST /api/payments/{id}/reversal` | Fully reverse (canonical singular; `Idempotency-Key` header preferred) (§24) | 201/200 |
+| `POST /api/payments/{id}/reversals` | Reversal alias — same handler (§24) | 201/200 |
+| `GET /api/reports/daily-collection?branchId=&date=YYYY-MM-DD` | Daily collection, legacy alias of the canonical route (§26) | 200 |
+| `GET /health`, `GET /health/ready`, `GET /health/live` | Readiness (DB+Redis) / liveness probes (§12) | 200 |
 
 List responses use the envelope
 `{ items, totalCount, page, pageSize, totalPages }` with `page` default 1,
-`pageSize` default 20, clamped to 1..100.
+`pageSize` default 20, clamped to 1..100 — except `GET /api/students`,
+which validates page parameters strictly (§21). Swagger/OpenAPI is exposed
+only in Development (§16).
 
 ## Decisions
 
@@ -40,6 +48,9 @@ List responses use the envelope
    their first enrollment with fee snapshots, which is a distinct use case
    from a bare student record. There is intentionally no plain
    `POST /api/students` yet to avoid two creation paths.
+   *(Superseded in part by §20: `POST /api/students` is now the canonical
+   admission route and `/api/admissions` the retained alias; the
+   enrollment model itself was replaced by §15.)*
 2. **Reversals are full-only** (`POST /api/payments/{id}/reversals` reverses
    the entire amount). Partial corrections are modelled as reversing the
    wrong payment and recording a new correct payment — both auditable.
@@ -49,6 +60,9 @@ List responses use the envelope
    totals. The `date` parameter is an Asia/Dhaka business day, queried as
    the half-open UTC range [Dhaka midnight, next Dhaka midnight) via
    `Ledger.Domain.Services.DhakaDay` (fixed UTC+6; server timezone unused).
+   *(Superseded by §26: totals are now gross/net — `totalCollectedAmount`
+   sums payments received that day including same-day-reversed ones, and
+   reversals are attributed by `reversed_at`.)*
 4. **Student details** (`GET /api/students/{id}`) composes enrollments with
    per-enrollment `netPaidAmount` (payments minus reversals, from the
    database) and `outstandingAmount` (payable after discount minus net
@@ -67,9 +81,12 @@ List responses use the envelope
    `dotnet ef migrations has-pending-model-changes`); implementing the API
    required no model changes, so no new migration was generated. The API
    does not auto-apply migrations on startup.
-8. **Timestamps:** clients may optionally supply `enrolledAtUtc` /
-   `paidAtUtc`; values must have zero UTC offset or the request is rejected
-   with 400. When omitted, the server clock (`IClock`, UTC) is used.
+8. **Timestamps:** clients may optionally supply a received timestamp
+   (named `enrolledAtUtc`/`paidAtUtc` in the first implementation; the
+   current payment field is `receivedAtUtc`); values must have zero UTC
+   offset or the request is rejected with 400. When omitted, the server
+   clock (`IClock`, UTC) is used. No future-date or clock-skew validation
+   is implemented on the backend (see §34).
 9. **Frontend alignment (done):** the frontend now targets this API
    contract exactly — mock DTOs (`AcademicClass`, `FeeHead`,
    `discountBasisPoints`, payment method `Bank`, guardian/class fields)
@@ -103,10 +120,14 @@ List responses use the envelope
     advisory lock serializes concurrent migrators). Health is split into
     `/health/live` (process only) and `/health/ready` (database + Redis
     checks) for platform probes.
-13. **CORS:** explicit allowlist only. Precedence:
-    `CORS_ALLOWED_ORIGINS` env var (comma‑separated) >
-    `Cors:AllowedOrigins` config > localhost Vite defaults. The prod
-    Compose file requires the env var.
+13. **CORS:** explicit allowlist only, never a wildcard. Effective
+    precedence in the current code (`Program.cs`): `Cors__AllowedOrigins`
+    configuration (environment variable or appsettings) >
+    `CORS_ALLOWED_ORIGINS` env var > the `Cors:AllowedOrigins` appsettings
+    section > localhost Vite defaults. The prod Compose file requires the
+    env var, so production is pinned to the deployed frontend origin;
+    without any configuration the fallback is localhost origins only
+    (fails closed for browsers).
 14. **Hosting split:** frontend on Vercel (`frontend/vercel.json`: Vite
     build + SPA rewrite, API URL via build‑time `VITE_API_BASE_URL`) and
     API on any Docker host (multi‑stage `backend/Ledger.Api/Dockerfile`; prod Compose
@@ -123,6 +144,9 @@ List responses use the envelope
     - Per-course snapshots: each `student_courses` line freezes
       name/fee/discount/payable at admission; the discount is rounded
       **per line** (AwayFromZero), and student totals are the line sums.
+      *(The per-line rounding was superseded by §20: discount is now
+      computed once on the summed fees and allocated by largest
+      remainder.)*
     - Receipt numbers are `<BRANCH3><7-digit sequence>` (e.g.
       `DHK0000041`), globally unique as `CHAR(10)`; the per-branch
       counter (gapless, transactional) still allocates the sequence.
@@ -289,3 +313,123 @@ List responses use the envelope
     does not send (daily payments' student name/mobile/program), the
     backend contract wins — no fabricated columns. `design-reference/`
     itself is not committed.
+30. **Receipt format and why sequences are forbidden:** receipt numbers
+    are `<branch code (3 digits)><sequence (7 digits, zero-padded)>`
+    (e.g. `1010000042`), allocated from the per-branch
+    `branch_receipt_counters` table with a single atomic
+    `UPDATE … SET last_number = last_number + 1 … RETURNING last_number`
+    **inside the same transaction** as the payment insert. PostgreSQL
+    sequences are deliberately not used: a sequence increment is not
+    rolled back when the surrounding transaction fails (over-due
+    rejection, concurrent-duplicate loser, crash), which would burn
+    numbers and break gaplessness; the counter row's increment rolls
+    back with the transaction, and the row lock it takes serializes
+    allocators across app instances. The formatted CHAR(10) is globally
+    unique (unique index), so no cross-branch collision is possible even
+    though sequences restart per branch.
+31. **Payment concurrency lock order (one transaction):** (1) lock the
+    student row (`SELECT … FOR UPDATE`) — serializes payments for that
+    student so the due check cannot race; (2) recompute net paid and due
+    under that lock and reject amounts above the due; (3) increment the
+    branch receipt counter (row lock from the UPDATE) and insert the
+    payment. Reversals follow the same order: read the payment, lock its
+    student row, **then re-read reversal state by idempotency key and by
+    payment** before inserting (§24) — re-reading after the lock closes
+    the read-after-commit race where a loser had inspected state before
+    the winner committed. Trade-off: allocations for one branch
+    serialize on the counter row, so peak receipt throughput per branch
+    is bounded by one short transaction at a time; that is accepted
+    deliberately because gaplessness is a hard business rule and the
+    critical section is a single indexed UPDATE + INSERT.
+32. **Why Redis locks are not used for correctness:** any app instance
+    can run concurrently, and distributed locks (expiry, clock skew,
+    paused processes) can fail open. PostgreSQL row locks, unique
+    indexes, and transactions are the arbitration mechanism; Redis is
+    cache-only (§18, §33) and is never load-bearing for money movement.
+33. **Idempotency:** every payment carries a required idempotency key
+    (body field; the frontend also sends it as the `Idempotency-Key`
+    header and reuses the same key across retries, regenerating it only
+    when the form is reopened — see §29). A replay with the same key and
+    the same payload (student/branch/amount) returns the original record
+    with 200 and consumes no receipt number; the same key with a
+    different payload is a 409 (`EnsureSamePaymentPayload`). Concurrent
+    duplicates are arbitrated by the unique index on `idempotency_key`:
+    the loser's transaction rolls back, the UnitOfWork translates
+    SQLSTATE 23505 to `DuplicateKeyException`, and the service replays
+    the winner. Reversal keys are UUIDs taken from the `Idempotency-Key`
+    header when present (400 if malformed), else the body field (§24);
+    the same key for a different payment is a 409, while distinct keys
+    racing one payment resolve to exactly one reversal (unique index on
+    `payment_id`), the loser replaying or receiving 422
+    already-reversed.
+34. **Cache scope, TTL, and why due is never cached:** only the two
+    setup lists are cached (`branches:all`, `programs:all`, JSON DTOs),
+    with TTL from `Cache:DefaultTtlMinutes` (default 5; invalid values
+    fall back to 5). Keys are invalidated only **after** a successful
+    database commit (branch create; program create; course create/fee
+    update). When Redis is unconfigured the cache is a no-op, and every
+    Redis failure is swallowed to a PostgreSQL read — availability of
+    the cache never affects correctness. Balances, dues, payment
+    history, and reports are never cached: due is calculated from the
+    ledger under the student-row lock at payment time (§15), so a cached
+    value could be stale exactly where money safety matters.
+35. **Time handling:** stored timestamps are `timestamptz` in UTC.
+    Business days are Asia/Dhaka calendar days via `DhakaDay`:
+    `TimeZoneInfo` lookup of `Asia/Dhaka` with a fixed UTC+06:00 fallback
+    zone (Bangladesh has had no DST since 2009, so the fallback is exact
+    for current dates); the server's local timezone is never consulted.
+    Daily reports use the half-open UTC range [Dhaka midnight, next
+    Dhaka midnight) (§26). An explicitly supplied `receivedAtUtc` must
+    have a zero UTC offset (400 otherwise); the frontend converts its
+    `datetime-local` input (labelled Bangladesh time) to an ISO instant
+    with an explicit `+06:00` offset. **No future-date or clock-skew
+    policy is implemented**: the backend accepts any zero-offset instant
+    (past or future); the UI discourages future received times
+    client-side only. Backdating therefore relies on operator honesty
+    until/unless a policy is added.
+36. **Admission constraints, immutability, and payment branch source:**
+    admission requires an existing branch/program, at least one course,
+    positive course fees, a Bangladeshi mobile (`^01[3-9]\d{8}$`), and a
+    discount of 0–100% with at most 2 decimal places (§20). Snapshots in
+    `student_courses` (name, fee, discount, payable) and the stored
+    student totals are immutable after admission; `PATCH /courses/{id}`
+    changes only the course's current fee for future admissions (§18).
+    The branch for a payment always comes from the request **and must
+    equal the student's branch** (`DomainException` → 422 otherwise),
+    and the receipt counter used is that (student's) branch's counter —
+    a payment can therefore never be recorded against, or numbered by,
+    another branch. Reversal attribution in daily reports likewise uses
+    the original payment's `branch_id` (§26). The seven-secenario live
+    concurrency suite (§27) proves these invariants under parallelism;
+    it is a correctness suite, not a benchmark — **no throughput or
+    latency capacity has been measured**, and the per-branch counter
+    serialization noted in §31 bounds peak allocation rate per branch.
+    Current production limitations are listed under “Production
+    Improvements” below; none of those items is implemented today.
+
+## Production Improvements (planned — not implemented)
+
+The following are **future proposals**, recorded so they are not mistaken
+for current behavior:
+
+- **Authentication and role-based authorization** (beginner/operator
+  roles, credential handling) — currently none (§10); required before
+  any public exposure.
+- **Audit logging** of operator actions (who collected/reversed what)
+  beyond the ledger rows themselves.
+- **Transactional outbox / event-driven integration** if downstream
+  systems (receipt printing, notifications, accounting exports) ever
+  need reliable side effects alongside payments.
+- **Read replicas or reporting optimization** — only if daily-report or
+  list queries measurably need it; current projections are single-query
+  (§21, §26).
+- **Monitoring and alerting** (metrics, tracing, uptime/readiness
+  alerting on `/health/ready`).
+- **Rate limiting** on write endpoints.
+- **Backup/restore strategy with restore drills** (scheduled dumps/WAL,
+  tested recovery) for the PostgreSQL volumes; none exists today.
+- **CORS/host hardening** (§13): fail fast in Production when no origin
+  is configured, and replace the permissive `AllowedHosts: *` default
+  with the deployed hostnames.
+- **Secret management** (platform secret store / rotation) instead of
+  environment files on a single host.

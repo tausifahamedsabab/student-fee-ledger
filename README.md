@@ -1,230 +1,185 @@
 # Student Fee Ledger
 
-School fee management system: .NET 10 API (EF Core + PostgreSQL + Redis) and
-a React 18 + TypeScript frontend. See `AGENTS.md` for project rules.
+Student Fee Ledger is a multi-branch fee-collection system for training institutes in Bangladesh: admissions with snapshotted course fees and discounts, immutable payments with gapless per-branch receipts, full reversals, and daily collection reporting by Asia/Dhaka business day.
+It pairs a .NET 10 API (EF Core + PostgreSQL + Redis cache) with a React 18 + TypeScript frontend; all money is whole Taka (`long`/`bigint`) and the server is the only authority for fees, discounts, balances, and receipt numbers.
 
-## Local development with Docker (recommended)
+## Features (implemented)
 
-Prerequisite: Docker Desktop (or Docker Engine + Compose v2).
+- **Setup** — branches (exactly 3 numeric code digits, forms the receipt prefix), programs created atomically with their courses, course creation, and course current-fee updates via `PATCH` (admission snapshots are never altered).
+- **Admission** — student + program + selected courses with a server-computed discount (0–100%, ≤2 decimal places, `AwayFromZero` rounding, largest-remainder allocation); per-course fee/discount/payable snapshots are stored at admission.
+- **Students** — server-side search (name/mobile), branch/program filters, database paging; list rows carry server-computed `totalPaid`/`due`; details show snapshots, balances, and payment history.
+- **Payments & reversals** — payments are validated against the calculated due under a student-row lock, issued gapless receipt numbers from a transactional per-branch counter, and are idempotent by key (replays return the original record; a reused key with a different payload is a 409). Reversals are full-only corrections in a separate immutable record; original payments are never updated or deleted.
+- **Daily collection** — gross received, reversed-made, and net amounts per branch per Dhaka business day, with separate payments and reversals lists.
+- **Persistence & cache** — PostgreSQL is the source of truth for all financial data; Redis caches only the branch and program lists (5-minute default TTL, silently falling back to PostgreSQL).
 
-```bash
-# 1. Create your local environment file (development-only placeholders;
-#    .env is git-ignored — never commit real secrets)
-cp .env.example .env
+## Technology stack
 
-# 2. Build and start PostgreSQL, Redis and the API
-docker compose up -d --build
-
-# 3. Check status / health
-docker compose ps
-docker compose logs -f api        # follow API logs (Ctrl+C to stop following)
-```
-
-Services:
-
-| Service | Container | Host port | Notes |
-| --- | --- | --- | --- |
-| PostgreSQL 16 | `sfl-postgres` | `5432` (`POSTGRES_PORT`) | Data in named volume `pgdata` |
-| Redis 7 | `sfl-redis` | `6379` (`REDIS_PORT`) | AOF persistence in volume `redis-data`; password from `.env` |
-| API (.NET 10) | `sfl-api` | `8080` (`API_PORT`) | Waits for healthy PostgreSQL/Redis before starting |
-
-The API listens on http://localhost:8080 inside the Compose network as
-`http://+:8080` (`ASPNETCORE_URLS`). It connects to PostgreSQL as
-`Host=postgres` and Redis as `redis:6379` via the `ConnectionStrings__*`
-environment variables set in `docker-compose.yml` (values sourced from the
-root `.env`). Outside Docker (`dotnet run`), `appsettings.json` defaults to
-`localhost` for both.
-
-The API container deliberately does **not** apply EF Core migrations on
-startup — apply them explicitly (below).
-
-### Shutdown
-
-```bash
-docker compose down            # stop containers, KEEP data volumes
-docker compose down -v         # stop and DELETE all local data (fresh start)
-```
-
-### Useful commands
-
-```bash
-docker compose logs -f postgres redis
-docker compose exec postgres psql -U ledger -d ledger
-docker compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
-docker compose build api       # rebuild just the API image
-```
-
-## Production deployment
-
-### Backend (Docker)
-
-`docker-compose.prod.yml` is a self‑contained production stack
-(PostgreSQL + Redis + API, internal‑only data services). All secrets are
-**required environment variables** — Compose fails fast if any is missing;
-nothing is hardcoded:
-
-```bash
-export POSTGRES_DB=ledger
-export POSTGRES_USER=sfl
-export POSTGRES_PASSWORD='<strong secret>'
-export REDIS_PASSWORD='<strong secret>'
-export CORS_ALLOWED_ORIGINS='https://your-frontend.vercel.app'
-export API_PORT=8080   # optional, default 8080
-
-docker compose -f docker-compose.prod.yml up -d --build
-curl http://localhost:8080/health/ready   # {"status":"Healthy",...}
-```
-
-- The API runs as `ASPNETCORE_ENVIRONMENT=Production`, listens on
-  `http://+:8080`, and applies EF migrations at startup
-  (`Database__AutoMigrate=true` in the prod file; EF serializes concurrent
-  migrators with a PostgreSQL advisory lock). Set it to `false` and apply
-  migrations manually (below) if your platform runs a separate release step.
-- PostgreSQL/Redis ports are **not published** in the prod file; only the
-  API port is. Put TLS in front of it (platform routing or a reverse proxy).
-- Managed‑service alternative: any Docker host (Render/Railway/Fly/Coolify
-  style) can run `backend/Ledger.Api/Dockerfile` directly with these environment
-  variables pointing at managed PostgreSQL/Redis:
-  `ConnectionStrings__Postgres` (fallback: `ConnectionStrings__DefaultConnection`),
-  `Redis__ConnectionString` (fallback: `ConnectionStrings__Redis`)
-  (`... ,abortConnect=false`), `CORS_ALLOWED_ORIGINS` (comma‑separated
-  exact frontend origins), `Database__AutoMigrate=true`,
-  `ASPNETCORE_ENVIRONMENT=Production`, `ASPNETCORE_URLS=http://+:8080`.
-- Health endpoints: `GET /health/live` (process only) and
-  `GET /health/ready` (PostgreSQL + Redis checks) — wire these to your
-  platform's health probes.
-
-### Frontend (Vercel)
-
-The Vite app is configured by `frontend/vercel.json` (framework, build
-command, output dir, SPA fallback rewrite to `/index.html`):
-
-1. Import the repository in Vercel with **Root Directory = `frontend`**
-   (settings already in `vercel.json`: `npm ci`, `npm run build`, `dist`).
-2. Set **Environment Variables**: `VITE_API_BASE_URL=https://<your-api-host>/api`.
-   Production builds contain no localhost fallback — this variable is
-   required (note: Vite env vars are baked in at build time).
-3. Set the *backend's* `CORS_ALLOWED_ORIGINS` to your Vercel origin
-   (e.g. `https://student-fee-ledger.vercel.app`) and redeploy the API.
-
-Client‑side routes (`/students/:id`, …) work on refresh via the SPA
-rewrite; API calls always go to the absolute `VITE_API_BASE_URL`.
-
-### Troubleshooting
-
-| Symptom | Check |
+| Layer | Technology |
 | --- | --- |
-| `/health/ready` returns 503 / `Unhealthy` | `database` check: `ConnectionStrings__Postgres` (or `__DefaultConnection`) reachable? `redis` check: `Redis__ConnectionString` (or `ConnectionStrings__Redis`, password if set)? `docker compose logs api` |
-| API starts but tables missing | Migrations are manual locally / gated in production: set `Database__AutoMigrate=true` or run `dotnet ef database update` (below) |
-| Browser CORS errors | `CORS_ALLOWED_ORIGINS` must exactly match the frontend origin (scheme + host + port, no trailing slash); precedence: env var > `Cors:AllowedOrigins` config |
-| `docker compose -f docker-compose.prod.yml` interpolation errors | Required env vars are unset — the `:?` guards fail fast by design |
-| Frontend calls `localhost:8080` in production | `VITE_API_BASE_URL` was not set at build time (Vercel env vars apply to new deployments/builds) |
-| Local `dotnet run` has no database | Connection strings now come only from the environment — export `ConnectionStrings__Postgres` / `Redis__ConnectionString` (legacy `__DefaultConnection` / `ConnectionStrings__Redis` also work), or use Docker Compose |
+| Backend | .NET 10 (`net10.0`), ASP.NET Core Web API, EF Core 10.0.0 + Npgsql 10.0.0, FluentValidation 12.2.0, Swashbuckle 10.0.0 (Development only) |
+| Database / cache | PostgreSQL 16 (dev Compose) / 17 (prod Compose), Redis 7 (StackExchange.Redis 3.5.0) |
+| Frontend | React 18.3.1, TypeScript (strict), Vite 8, Tailwind CSS 4, React Router 7, Vitest |
+| Tests | xUnit (backend unit + live-PostgreSQL integration), Playwright (browser E2E) |
+| Infrastructure | Docker Compose (dev + prod files), GitHub Actions CI |
 
-## Database migrations
+## Prerequisites
 
-Status: **one migration exists** — `20261209175229_InitialCreate` in
-`backend/src/Ledger.Infrastructure/Persistence/Migrations/` — implementing
-the final required schema (`branches`, `branch_receipt_counters`,
-`programs`, `courses`, `students`, `student_courses`, `payments`,
-`payment_reversals`; see `DECISIONS.md` §15) and matching the current EF
-model (verified with `dotnet ef migrations has-pending-model-changes`).
-Note: this baseline replaced an earlier pre‑production migration — if your
-local database was created with the old schema, drop and recreate it
-(`docker compose down -v` for dev data, then `up` + apply migrations);
-there is no data‑preserving upgrade path because no production database
-exists yet. Always generate new migrations from model changes rather than
-editing the database by hand.
+- Docker Engine with Compose v2 (for the Docker path below), **or**
+- .NET 10 SDK (to build/run the backend and apply EF migrations without Docker) and Node.js + npm (frontend; see `frontend/package.json`).
 
-Apply migrations to the Docker PostgreSQL (its port is published on
-localhost:5432). A design-time factory
-(`LedgerDbContextFactory`) reads `LEDGER_CONNECTION_STRING`:
+## Run locally
+
+### Option A — Docker (recommended)
 
 ```bash
-cd backend
-# PowerShell (values must match your root .env):
+cp .env.example .env       # development-only placeholder credentials; never commit a filled .env
+docker compose up -d --build
+```
+
+The API container does **not** migrate by default (`DATABASE_AUTO_MIGRATE=false`), so on a fresh database apply migrations once (requires the .NET SDK; targets the Compose PostgreSQL published on `localhost:5432`):
+
+```bash
+# PowerShell — use your .env values
 $env:LEDGER_CONNECTION_STRING = "Host=localhost;Port=5432;Database=ledger;Username=ledger;Password=ledger"
-dotnet ef database update --project src/Ledger.Infrastructure --startup-project src/Ledger.Infrastructure
+dotnet ef database update --project backend/src/Ledger.Infrastructure --startup-project backend/src/Ledger.Infrastructure
 ```
 
-Equivalent tools command for bash:
+…or restart with migrations enabled: `DATABASE_AUTO_MIGRATE=true docker compose up -d api`.
 
-```bash
-LEDGER_CONNECTION_STRING='Host=localhost;Port=5432;Database=ledger;Username=ledger;Password=ledger' \
-  dotnet ef database update --project src/Ledger.Infrastructure --startup-project src/Ledger.Infrastructure
-```
+Then verify: `curl http://localhost:8080/health` → `Healthy`. Stop with `docker compose down` (keeps the `pgdata`/`redis-data` volumes). **Never** use `down -v` unless you intend to delete all local data.
 
-Create a new migration after changing entities/configurations:
-
-```bash
-dotnet ef migrations add <MigrationName> --project src/Ledger.Infrastructure --startup-project src/Ledger.Infrastructure
-```
-
-## Running without Docker
-
-Backend (connection strings come from the environment only —
-`appsettings.json` carries no credentials; DB registration is conditional,
-so the API still starts without a database for tooling/OpenAPI):
+### Option B — backend on the host
 
 ```bash
 cd backend
-dotnet build Ledger.sln
-dotnet run --project src/Ledger.Api   # http profile: http://localhost:8080
+dotnet run --project src/Ledger.Api/Ledger.Api.csproj   # http://localhost:8080 (launchSettings "http" profile)
 ```
 
-Tests:
+The API reads its connection strings **only from the environment** (see below); without them it still starts, but database-backed endpoints cannot serve data. With `ASPNETCORE_ENVIRONMENT=Development` (the default launch profile), Swagger UI is at `http://localhost:8080/swagger`.
 
-```bash
-dotnet test tests/Ledger.UnitTests/Ledger.UnitTests.csproj
-# Live-PostgreSQL integration tests (gapless receipt counter etc.):
-#   set LEDGER_TEST_CONNECTION_STRING to a disposable database first.
-```
-
-Frontend (integrated with the real API — see `frontend/README.md`).
-It reads `VITE_API_BASE_URL` (default `http://localhost:8080/api`), and the
-API's CORS policy allows the Vite dev/preview origins by default:
+### Frontend
 
 ```bash
 cd frontend
 npm install
-cp .env.example .env   # VITE_API_BASE_URL=http://localhost:8080/api
-npm run dev            # http://localhost:5173
-npm run build          # production build
-npm test               # Vitest unit tests
+cp .env.example .env.local   # VITE_API_BASE_URL=http://localhost:8080 (the client appends /api if missing)
+npm run dev                  # http://localhost:5173
 ```
 
-## Security & production notes
+On first run (no branches exist) every page shows a “No branches yet” empty state directing you to **Setup** to create the first branch. The selected branch persists in `localStorage`.
 
-- **No authentication/authorization is implemented** — it is not required
-  by the current assignment. Do not expose the API beyond a trusted
-  localhost/LAN network until auth is added.
-- Compose publishes PostgreSQL/Redis/API ports on `127.0.0.1` only.
-- Secrets come from the environment (root `.env` locally; your deployment
-  platform in production). The credential strings committed in
-  `appsettings.json`/the design‑time factory are development placeholders
-  matching `.env.example` — override `ConnectionStrings__Postgres`
-  and `Redis__ConnectionString` anywhere real. Never commit a filled `.env`.
-- CORS allows only the configured origins (`Cors:AllowedOrigins`, default
-  the Vite dev/preview origins on localhost).
-- The API serves plain HTTP on 8080 locally; terminate TLS at a reverse
-  proxy for any real deployment (the HTTPS‑redirection middleware passes
-  through with a warning when no HTTPS port is configured).
-- Redis is cache‑only and must never be used for financial locking or
-  receipt numbering — correctness comes from PostgreSQL transactions,
-  row locks and unique constraints.
-- Migrations are applied manually (`dotnet ef database update`, see
-  above); the API does not auto‑migrate on startup.
+## Environment variables
 
-## Configuration reference (root `.env`)
+### Backend (API process)
 
-| Variable | Default in `.env.example` | Used by |
-| --- | --- | --- |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `ledger` / `ledger` / `ledger` | PostgreSQL container, API connection string |
-| `POSTGRES_PORT` | `5432` | Host port publishing |
-| `REDIS_PASSWORD` / `REDIS_PORT` | `change-me-dev-only` / `6379` | Redis container, API connection string |
-| `API_PORT` | `8080` | Host port publishing for the API |
-| `ASPNETCORE_ENVIRONMENT` | `Development` | API environment |
+| Variable | Purpose | Required? | Default / fallback | Secret |
+| --- | --- | --- | --- | --- |
+| `ConnectionStrings__Postgres` | PostgreSQL connection string (preferred key) | Required for DB endpoints | Falls back to `ConnectionStrings__DefaultConnection`; if neither is set the DbContext is not registered | Yes |
+| `ConnectionStrings__DefaultConnection` | Legacy PostgreSQL connection string | Alternative to above | — | Yes |
+| `Redis__ConnectionString` | Redis connection string (preferred key) | Optional | Falls back to `ConnectionStrings__Redis`; if unset, caching is a no-op and PostgreSQL serves reads | Yes (if it contains a password) |
+| `ConnectionStrings__Redis` | Legacy Redis connection string | Alternative to above | — | Yes (if it contains a password) |
+| `Cache__DefaultTtlMinutes` | Cache TTL for branch/program lists | Optional | `5`; invalid or ≤0 values also fall back to 5 | No |
+| `Database__AutoMigrate` | Apply EF migrations at startup | Optional | `false` (prod Compose sets `true`) | No |
+| `Cors__AllowedOrigins` | Comma-separated browser origins (highest precedence) | Optional | See `CORS_ALLOWED_ORIGINS`, then `Cors:AllowedOrigins` in appsettings (localhost Vite origins) | No |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins (deployment interop name) | Optional | See above | No |
+| `ASPNETCORE_ENVIRONMENT` | Environment name; Swagger/OpenAPI only in `Development` | Optional | Compose dev: `Development`; prod: `Production` | No |
+| `ASPNETCORE_URLS` | Listen URLs | Optional | Compose/Dockerfile: `http://+:8080`; `dotnet run` uses launchSettings (`http://localhost:8080`) | No |
+| `LEDGER_CONNECTION_STRING` | EF Core tools only (`dotnet ef …`) | Required only to apply migrations | Design-time placeholder without credentials (migration generation works offline) | Yes |
 
-All defaults are **development-only placeholders**. For anything beyond a
-personal machine, supply real secrets via your deployment environment and
-never commit them.
+### Frontend (Vite, build-time)
+
+| Variable | Purpose | Required? | Default / fallback | Secret |
+| --- | --- | --- | --- | --- |
+| `VITE_API_BASE_URL` | Backend origin, e.g. `http://localhost:8080` or `https://api.example.com/api` (a missing `/api` suffix is appended) | Required in production deployments | Dev builds: `http://localhost:8080/api`; production builds: relative `/api` | No (baked into the bundle) |
+
+### Docker / Compose (root `.env`, see `.env.example`)
+
+| Variable | Purpose | Required? | Default | Secret |
+| --- | --- | --- | --- | --- |
+| `POSTGRES_DB`, `POSTGRES_USER` | Database name/user | Prod Compose: **required** | `ledger` (dev) | No |
+| `POSTGRES_PASSWORD` | PostgreSQL password | Prod Compose: **required** | `ledger` (dev placeholder) | **Yes** |
+| `POSTGRES_PORT` | Host-published PostgreSQL port (dev only) | Optional | `5432` | No |
+| `REDIS_PASSWORD` | Redis password | Prod Compose: **required** | `change-me-dev-only` (dev placeholder) | **Yes** |
+| `REDIS_PORT` | Host-published Redis port (dev only) | Optional | `6379` | No |
+| `API_PORT` | Host-published API port | Optional | `8080` | No |
+| `ASPNETCORE_ENVIRONMENT` | API environment in Compose | Optional | `Development` (dev file) | No |
+| `DATABASE_AUTO_MIGRATE` | Startup migrations in dev Compose | Optional | `false` | No |
+
+### Tests only
+
+| Variable | Purpose | Required? | Default | Secret |
+| --- | --- | --- | --- | --- |
+| `LEDGER_TEST_CONNECTION_STRING` | PostgreSQL for integration tests (use a disposable database) | Required to actually run DB integration tests | Unset ⇒ integration tests are no-ops | Yes |
+| `LEDGER_TEST_REDIS_CONNECTION_STRING` | Redis for cache integration tests | Required for Redis-gated tests | Unset ⇒ those tests are no-ops | Yes |
+
+## Testing
+
+Backend:
+
+```bash
+dotnet build backend/Ledger.sln
+dotnet test backend/tests/Ledger.UnitTests/Ledger.UnitTests.csproj
+```
+
+Live integration tests need real PostgreSQL (and Redis for the cache suite). They are **environment-gated**: without the variables below they report as passed without touching a database — `dotnet test` alone does not run them against a database. There is no Testcontainers setup; CI provides service containers.
+
+```bash
+docker compose up -d postgres redis
+# PowerShell:
+$env:LEDGER_TEST_CONNECTION_STRING = "Host=localhost;Port=5432;Database=student_fee_ledger_test;Username=ledger;Password=ledger"
+$env:LEDGER_TEST_REDIS_CONNECTION_STRING = "localhost:6379,password=change-me-dev-only,abortConnect=false"
+dotnet test backend/tests/Ledger.IntegrationTests/Ledger.IntegrationTests.csproj
+```
+
+Frontend (from `frontend/`):
+
+```bash
+npm test          # Vitest unit tests
+npm run lint      # ESLint
+npm run build     # TypeScript (tsc -b) + production Vite build
+```
+
+Browser E2E (Playwright, real Docker stack, no mocked API):
+
+```bash
+docker compose up -d --build     # from the repository root
+npm run test:e2e:install         # once: download Chromium
+cd frontend && npm run test:e2e  # Playwright starts the Vite dev server itself
+```
+
+## API overview
+
+Base prefix `/api`. Errors are RFC 7807 ProblemDetails: 400 validation, 404 not found, 409 conflict/duplicate, 422 business rule. Money fields are whole-Taka integers.
+
+| Area | Endpoints |
+| --- | --- |
+| Branches | `POST /api/branches` · `GET /api/branches?page=&pageSize=` · `GET /api/branches/{id}` |
+| Programs & courses | `POST /api/programs` (body includes `courses: [{name, fee}]`, created atomically) · `GET /api/programs?page=&pageSize=` (courses embedded) · `GET /api/programs/{id}` · `POST /api/courses` · `GET /api/courses?programId=&page=&pageSize=` · `GET /api/courses/{id}` · `PATCH /api/courses/{id}` (`{fee}`, current fee only) |
+| Admission | `POST /api/students` (canonical; response includes branch, program, snapshotted courses, `initialDueAmount`) · `POST /api/admissions` (retained alias, same service) |
+| Students | `GET /api/students?branchId=&programId=&search=&page=&pageSize=` (list projection incl. `totalPaid`/`due`; page params validated, not clamped) · `GET /api/students/{id}` (snapshots, balances, payment history) |
+| Payments | `POST /api/payments` (201 new / 200 idempotent replay; body `idempotencyKey` also sent as `Idempotency-Key` header) · `GET /api/payments?studentId=` (400 if missing) · `GET /api/payments/{id}` |
+| Reversals | `POST /api/payments/{id}/reversal` (canonical; `Idempotency-Key` header UUID preferred, body field fallback) · `POST /api/payments/{id}/reversals` (retained alias) |
+| Daily collection | `GET /api/branches/{branchId}/collections?date=YYYY-MM-DD` (canonical) · `GET /api/reports/daily-collection?branchId=&date=` (retained alias, identical data). `date` is an Asia/Dhaka business day; the response carries gross `totalCollectedAmount`, `totalReversedAmount` (by `reversed_at`, original payment's branch), `netAmount`, `receiptCount`, plus `payments` and `reversals` lists (legacy `postedCount`/`reversedAmount` fields retained) |
+| Health | `GET /health` and `GET /health/ready` (PostgreSQL + Redis checks) · `GET /health/live` (process only) |
+
+Swagger UI and the OpenAPI document are exposed **only** when `ASPNETCORE_ENVIRONMENT=Development`.
+
+Key rules (see `DECISIONS.md` for rationale): receipt numbers are `<3-digit branch code><7-digit per-branch sequence>` allocated transactionally (gapless; no PostgreSQL sequences); due is calculated (`totalPayable − Σ non-reversed payments`), never stored; payments are immutable — corrections are full reversals only.
+
+## Docker & deployment notes
+
+- **Development** (`docker-compose.yml`): PostgreSQL 16 (`pgdata` volume), Redis 7 with AOF (`redis-data`), API built from the repository root context via `backend/Ledger.Api/Dockerfile` (multi-stage .NET 10, non-root `app` user, exposes 8080). The API waits for healthy PostgreSQL/Redis, connects using Compose service names (not `localhost`), and publishes ports on `127.0.0.1` only. Migrations are off by default.
+- **Production** (`docker-compose.prod.yml`): self-contained PostgreSQL 17 + Redis + API; all secrets and `CORS_ALLOWED_ORIGINS` are **required** environment variables (Compose fails fast when unset); only the API port is published (put TLS in front of it); `Database__AutoMigrate=true`. Managed-service alternative: run the same Dockerfile on any Docker host with `ConnectionStrings__Postgres` / `Redis__ConnectionString` pointing at managed instances.
+- **Authentication/authorization is not implemented.** Do not expose this API beyond a trusted network until it is added; requiring secrets in Compose is not a security boundary. See “Production Improvements” in `DECISIONS.md`.
+- Frontend deployment (e.g. Vercel, root directory `frontend/`, see `frontend/vercel.json`): set `VITE_API_BASE_URL` to the deployed API origin at build time and allow the frontend origin in the backend’s CORS configuration.
+
+## Verification status
+
+Latest verified audit snapshot (December 2026, commit `8fb3330`, final full-project audit): backend build 0 errors; backend unit tests 148 passed; live PostgreSQL/Redis integration tests 53 passed; frontend unit tests 19 passed; frontend lint and production build passed; Playwright E2E 28 passed. These are point-in-time results, not guarantees for future changes. The concurrency tests assert correctness invariants (gapless receipts, exact success/failure counts); **no throughput/load-test results exist in this repository**, so no capacity numbers are claimed.
+
+## Project rules & further reading
+
+- `AGENTS.md` — binding project rules (money as `long`, AwayFromZero rounding, transactional receipt counter, PostgreSQL-owned concurrency, UTC/`timestamptz` storage with Asia/Dhaka business days, immutable payments, RFC 7807 errors).
+- `DECISIONS.md` — architectural and business decisions with rationale, plus planned production improvements.
+- `AI_USAGE.md` / `notes/ai-mistakes.md` — how AI tooling was used and verified, including mistakes caught during development.
+- `frontend/README.md` — frontend-specific notes.

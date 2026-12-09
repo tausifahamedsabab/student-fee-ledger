@@ -1,7 +1,7 @@
 # Student Fee Ledger — Frontend
 
 React 18 + TypeScript (strict) + Vite + Tailwind CSS 4 + React Router +
-Lucide React. School fee management admin dashboard, integrated with the
+Material Symbols icons. School fee management admin dashboard, integrated with the
 real .NET backend API (no mock data).
 
 ## Run
@@ -30,8 +30,10 @@ npm run test:e2e           # Playwright browser tests (needs Docker stack up)
 Copy `.env.example` to `.env` and set the backend base URL:
 
 ```
-VITE_API_BASE_URL=http://localhost:8080/api
+VITE_API_BASE_URL=http://localhost:8080
 ```
+
+(The client appends `/api` when the value does not already end with it.)
 
 The client (`src/api/client.ts`) reads this value and maps every non-2xx
 RFC 7807 ProblemDetails response to a typed `ApiProblemError`
@@ -85,13 +87,14 @@ the backend's `CORS_ALLOWED_ORIGINS` to your Vercel origin. See the root
 GET  /branches?page=&pageSize=                    POST /branches (code: exactly 3 chars)
 GET  /programs?page=&pageSize=                    POST /programs
 GET  /courses?programId=&page=&pageSize=          POST /courses
-POST /admissions                                  (snapshots courses + totals atomically)
+PATCH /courses/{id}                               (update current fee only, {fee})
+POST /students                                    (canonical admission; /admissions alias kept)
 GET  /students?branchId=&programId=&search=&page=&pageSize=
 GET  /students/{id}                               (snapshotted courses, net paid, due)
 POST /payments                                    (amount + idempotencyKey; 200 on replay)
 GET  /payments?studentId=                         GET /payments/{id}
-POST /payments/{id}/reversals                     (reason + idempotencyKey; 200 on replay)
-GET  /reports/daily-collection?branchId=&date=YYYY-MM-DD   (Asia/Dhaka business day)
+POST /payments/{id}/reversal                      (canonical singular; Idempotency-Key header preferred, 200 on replay; /reversals kept as alias)
+GET  /branches/{branchId}/collections?date=YYYY-MM-DD   (canonical daily report, Asia/Dhaka business day; /reports/daily-collection kept as alias)
 ```
 
 List responses use the backend paging envelope
@@ -99,7 +102,7 @@ List responses use the backend paging envelope
 
 ## Pages & workflows
 
-- **Setup** — create/list branches (3‑char codes), create/list programs,
+- **Setup** — create/list branches (3‑numeric-digit codes), create/list programs,
   create/list courses per program, select the active branch.
 - **Admission** — register a student (name, mobile, program, courses,
   discount %); the server snapshots per‑course fee/discount/payable and
@@ -111,7 +114,7 @@ List responses use the backend paging envelope
   idempotency key; server issues the gapless `CHAR(10)` receipt number and
   validates against the due), **full payment reversal** (idempotent).
 - **Daily Collection** — pick a Dhaka business date; totals and counts
-  come from the server report (reversals excluded and shown separately).
+  come from the server report (gross collected, reversals made that day, and net amounts; payments received and reversals made are listed separately).
 
 All forms validate before submit, disable while submitting (no duplicate
 submissions), surface server field errors inline, and show success panels
@@ -121,7 +124,7 @@ for receipts/admissions.
 
 | Path | Purpose |
 | --- | --- |
-| `src/api/client.ts` | Typed fetch client (`apiClient.get/post`, `withQuery`), `VITE_API_BASE_URL` |
+| `src/api/client.ts` | Typed fetch client (`apiClient.get/post/patch`, `withQuery`), `VITE_API_BASE_URL` |
 | `src/api/types.ts` | DTO types matching the backend contracts |
 | `src/api/errorMapping.ts` | RFC 7807 `ProblemDetails` → `ApiProblemError`, user messages, field-error mapping |
 | `src/api/services.ts` | Real API calls used by pages |
@@ -129,7 +132,7 @@ for receipts/admissions.
 | `src/utils/money.ts` | Integer-Taka helpers + percent parsing/formatting (no float money math) |
 | `src/utils/dhakaTime.ts` | Asia/Dhaka (UTC+6) business-day helpers |
 | `src/hooks/useAsyncData.ts` | Loading/error/retry wrapper for service calls |
-| `src/components/` | `Sidebar`, `Header`, `PageContainer`, `DataTable`, `FormField`, `StatCard`, layout + state views |
+| `src/components/` | `Sidebar`, `Header`, `PageContainer`, `DataTable`, `FormField`, `MSIcon`, `Toast`, `ErrorBoundary`, layout + state views |
 | `src/pages/` | `Setup`, `Admission`, `Students`, `StudentDetails`, `DailyCollection` |
 
 Routes: `/` → `/daily-collection`, `/setup`, `/admission`, `/students`,
