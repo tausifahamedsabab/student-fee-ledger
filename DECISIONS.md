@@ -149,3 +149,16 @@ List responses use the envelope
       fresh baseline for the new schema after confirming the dev/test
       databases contained only generated test data (they were dropped
       and recreated; no deployed databases exist).
+16. **End-to-end browser tests (Playwright):** one serial spec
+    (`frontend/e2e/workflows.spec.ts`) drives the real UI against the
+    real Docker Compose API/PostgreSQL — no mocked responses — on desktop
+    Chromium and Pixel 7 projects. Tests share records created earlier in
+    the run (branch → program/courses → admission → payment → reversal →
+    daily report) with unique names/codes per run; nothing is deleted
+    afterwards because the API intentionally has no delete endpoints.
+    Two findings from building the suite: `AppLayout` no longer unmounts
+    the page during background branch reloads (success feedback was being
+    lost), and `getBranches` pages through all results instead of
+    truncating at the server's 100-item page size (a selected branch
+    could otherwise vanish once >100 branches exist). CI runs the suite
+    in a dedicated job with failure artifacts uploaded.

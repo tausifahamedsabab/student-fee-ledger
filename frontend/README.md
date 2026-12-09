@@ -21,6 +21,8 @@ npm run dev        # http://localhost:5173
 npm run build      # tsc -b && vite build
 npm run lint
 npm test           # Vitest unit tests (money, Dhaka time, error mapping)
+npm run test:e2e:install   # one-time: download Playwright Chromium
+npm run test:e2e           # Playwright browser tests (needs Docker stack up)
 ```
 
 ## Environment
@@ -36,6 +38,28 @@ RFC 7807 ProblemDetails response to a typed `ApiProblemError`
 (`src/api/errorMapping.ts`). The API allows the Vite origins
 (`http://localhost:5173`, `http://localhost:4173`) via its CORS policy
 (`Cors:AllowedOrigins` in the backend).
+
+## End-to-end tests (Playwright)
+
+`e2e/workflows.spec.ts` drives the real UI in Chromium (desktop + Pixel 7
+mobile projects) against the real Docker Compose stack — no mocked API.
+Start the stack first (`docker compose up -d --build` in the repo root; the
+dev API applies migrations only when `DATABASE_AUTO_MIGRATE=true`), then:
+
+```bash
+npm run test:e2e:install   # first time only
+npm run test:e2e
+```
+
+The serial suite covers: navigation, branch/program/course creation,
+validation errors, admission with discount + server breakdown, search,
+student details snapshots/due, payment collection (gapless receipt,
+duplicate-submit prevention), persistence across refresh, reversal + due
+restoration, second-reversal rejection, daily collection (Dhaka date), and
+the mobile navigation drawer — with screenshots/traces retained on failure.
+Each run creates uniquely named records; nothing is deleted afterwards
+(the API intentionally has no delete endpoints). GitHub Actions runs the
+same suite in the `e2e` CI job and uploads failure artifacts.
 
 ## Deploying to Vercel
 

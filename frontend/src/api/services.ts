@@ -38,9 +38,23 @@ export interface PageParams {
 // ---------------------------------------------------------------------------
 
 export async function getBranches(params: PageParams = {}): Promise<PagedResponse<Branch>> {
-  return apiClient.get<PagedResponse<Branch>>(
-    withQuery('/branches', { page: params.page, pageSize: params.pageSize ?? 100 }),
+  // The branch selector needs every branch: page through the API
+  // (server clamps pageSize to 100) instead of silently truncating.
+  const pageSize = params.pageSize ?? 100;
+  const first = await apiClient.get<PagedResponse<Branch>>(
+    withQuery('/branches', { page: params.page ?? 1, pageSize }),
   );
+  if (params.page !== undefined || first.totalPages <= 1) {
+    return first;
+  }
+  const items = [...first.items];
+  for (let page = 2; page <= first.totalPages; page++) {
+    const next = await apiClient.get<PagedResponse<Branch>>(
+      withQuery('/branches', { page, pageSize }),
+    );
+    items.push(...next.items);
+  }
+  return { ...first, items };
 }
 
 export async function createBranch(request: CreateBranchRequest): Promise<Branch> {

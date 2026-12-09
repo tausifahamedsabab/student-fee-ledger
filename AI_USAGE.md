@@ -45,7 +45,15 @@ This file records what the AI did, how it was verified, and its limits.
    running the production Compose stack with a fresh database
    (auto‑migration, health, CORS allow/deny all observed live) — no
    cloud deployment was performed or automated.
-8. **Required‑schema alignment** — the final mandated database design
+8. **Playwright end‑to‑end browser tests** — Chromium (desktop + mobile)
+   journeys against the real Docker stack covering navigation, setup,
+   admission, payment/reversal, daily collection, validation/empty
+   states, duplicate-submit prevention and responsive drawer; fixed two
+   real bugs found by the suite (page unmount on branch reload eating
+   success feedback; branch list truncation at 100). Wired into CI with
+   failure screenshot/trace artifacts. Verified locally: 24/24 browser
+   tests pass (12 workflows × 2 projects).
+9. **Required‑schema alignment** — the final mandated database design
    (programs/student_courses snapshots replacing enrollments,
    `CHAR(3)` branch codes, `CHAR(10)` receipt numbers, idempotency keys,
    lock‑protected due validation) was implemented across Domain,
