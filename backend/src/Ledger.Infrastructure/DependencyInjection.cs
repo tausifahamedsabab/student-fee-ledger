@@ -98,6 +98,7 @@ public static class DependencyInjection
         services.AddScoped<IStudentService, StudentService>();
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<IDailyCollectionService, DailyCollectionService>();
+        services.AddScoped<IBranchDueReportService, BranchDueReportService>();
 
         return services;
     }

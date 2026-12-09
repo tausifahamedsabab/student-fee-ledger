@@ -272,6 +272,28 @@ export interface DailyCollection {
   reversals: DailyReversal[];
 }
 
+/** One program row of the branch due report (positive dues only). */
+export interface BranchDueProgram {
+  programId: string;
+  programName: string;
+  /** Students in this program with a positive outstanding due. */
+  studentCount: number;
+  /** Sum of positive outstanding dues in this program (whole Taka, server). */
+  totalDueAmount: Taka;
+}
+
+/** Branch outstanding-dues report (server-aggregated; never cached). */
+export interface BranchDueReport {
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  /** Branch total outstanding due (whole Taka, server). */
+  totalDueAmount: Taka;
+  /** Students in the branch with a positive outstanding due. */
+  studentCount: number;
+  programs: BranchDueProgram[];
+}
+
 /** Backend paging envelope (`PagedResponse<T>`). */
 export interface PagedResponse<T> {
   items: T[];

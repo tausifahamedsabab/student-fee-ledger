@@ -257,7 +257,8 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
   test('refresh preserves payment and updated due', async ({ page }) => {
     await page.goto(`/students/${studentId}`);
     await page.reload();
-    await expect(page.getByText(receiptNo)).toBeVisible();
+    // Exact match: a receipt can be a substring of the student's mobile number.
+    await expect(page.getByText(receiptNo, { exact: true })).toBeVisible();
     // Due is now 3600 - 1000 = 2600 (server-calculated stat card).
     await expect(page.getByText('৳2,600').first()).toBeVisible();
   });
@@ -309,6 +310,39 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     const pastText = past.toISOString().slice(0, 10);
     await page.locator('#collection-date').fill(pastText);
     await expect(page.getByText('No collections on this day')).toBeVisible();
+  });
+
+  test('branch dues: program totals for selected branch, refreshes on branch switch', async ({ page }) => {
+    await page.goto('/daily-collection');
+    await selectCreatedBranch(page);
+
+    // The Branch Dues tab sits beside Daily Collection (sidebar + tab bar);
+    // the tab is the viewport-independent locator.
+    await page.getByRole('tab', { name: 'Branch Dues' }).click();
+    await expect(page).toHaveURL(/\/branch-dues$/);
+    await expect(page.getByRole('heading', { name: 'Branch Dues' })).toBeVisible();
+
+    // The suite's only student: payable 3600, paid 1000 then reversed -> due 3600.
+    await expect(page.getByText('৳3,600').first()).toBeVisible();
+    await expect(page.getByText(programName).first()).toBeVisible();
+    await expect(page.getByText('Total Outstanding Due').first()).toBeVisible();
+
+    // Switch to a brand-new empty branch (created via the real API):
+    // the report must refresh to the empty/zero state, not keep stale data.
+    const emptyName = `Dues Empty ${runSuffix}`;
+    let created = false;
+    for (let attempt = 0; attempt < 10 && !created; attempt++) {
+      const resp = await page.request.post(`${API_BASE}/branches`, {
+        data: { name: emptyName, code: randomBranchCode() },
+      });
+      created = resp.ok();
+    }
+    expect(created).toBeTruthy();
+    // The app loads its branch list on mount: reload so the new branch appears.
+    await page.reload();
+    await page.getByLabel('Selected branch').selectOption({ label: emptyName });
+    await expect(page.getByText('No outstanding dues')).toBeVisible();
+    await expect(page.getByText('৳0')).toBeVisible();
   });
 
   test('mobile viewport: navigation drawer opens', async ({ page }) => {

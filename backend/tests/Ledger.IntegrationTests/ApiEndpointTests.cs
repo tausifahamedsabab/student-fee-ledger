@@ -996,6 +996,84 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task BranchDues_AggregatesByProgram_ExcludesOtherBranch_AndHonorsReversals()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var otherBranch = await CreateBranchAsync(client);
+        var programA = await CreateProgramAsync(client);
+        var programB = await CreateProgramAsync(client);
+        var courseA = await CreateCourseAsync(client, programA.Id, 10000L);
+        var courseA2 = await CreateCourseAsync(client, programA.Id, 5000L);
+        var courseB = await CreateCourseAsync(client, programB.Id, 7000L);
+
+        // Program A: partially paid (due 6000) + fully paid (due 0).
+        var studentA1 = (await AdmitAsync(client, branch.Id, programA.Id, [courseA.Id])).Student;
+        await PayAsync(client, branch.Id, studentA1.Id, 4000L);
+        var studentA2 = (await AdmitAsync(client, branch.Id, programA.Id, [courseA2.Id])).Student;
+        await PayAsync(client, branch.Id, studentA2.Id, 5000L);
+
+        // Program B: paid then fully reversed -> due restored to 7000.
+        var studentB1 = (await AdmitAsync(client, branch.Id, programB.Id, [courseB.Id])).Student;
+        var paymentB = await PayAsync(client, branch.Id, studentB1.Id, 3000L);
+        var reversal = await PostReversalAsync(client, paymentB.Id);
+        Assert.Equal(HttpStatusCode.Created, reversal.StatusCode);
+
+        // Another branch's student with a due must never leak in.
+        await AdmitAsync(client, otherBranch.Id, programA.Id, [courseA.Id]);
+
+        var report = await client.GetFromJsonAsync<BranchDueReportResponse>(
+            $"/api/branches/{branch.Id}/dues", JsonOptions);
+
+        Assert.NotNull(report);
+        Assert.Equal(branch.Id, report!.BranchId);
+        Assert.Equal(13000L, report.TotalDueAmount); // 6000 (A) + 7000 (B)
+        Assert.Equal(2, report.StudentCount); // only positive dues counted
+
+        Assert.Equal(2, report.Programs.Count);
+        var rowA = Assert.Single(report.Programs, p => p.ProgramId == programA.Id);
+        Assert.Equal(1, rowA.StudentCount);
+        Assert.Equal(6000L, rowA.TotalDueAmount);
+        var rowB = Assert.Single(report.Programs, p => p.ProgramId == programB.Id);
+        Assert.Equal(1, rowB.StudentCount);
+        Assert.Equal(7000L, rowB.TotalDueAmount);
+    }
+
+    [Fact]
+    public async Task BranchDues_EmptyBranchUnknownBranch_AndLargeAmounts()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var emptyBranch = await CreateBranchAsync(client);
+        var empty = await client.GetFromJsonAsync<BranchDueReportResponse>(
+            $"/api/branches/{emptyBranch.Id}/dues", JsonOptions);
+        Assert.NotNull(empty);
+        Assert.Equal(0L, empty!.TotalDueAmount);
+        Assert.Equal(0, empty.StudentCount);
+        Assert.Empty(empty.Programs);
+
+        var unknown = await client.GetAsync($"/api/branches/{Guid.NewGuid()}/dues");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // Whole-Taka values beyond JS safe integers stay exact end-to-end (long).
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var bigCourse = await CreateCourseAsync(client, program.Id, 9_000_000_000_000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [bigCourse.Id])).Student;
+        await PayAsync(client, branch.Id, student.Id, 1L);
+
+        var large = await client.GetFromJsonAsync<BranchDueReportResponse>(
+            $"/api/branches/{branch.Id}/dues", JsonOptions);
+        Assert.Equal(8_999_999_999_999L, large!.TotalDueAmount);
+        var row = Assert.Single(large.Programs);
+        Assert.Equal(8_999_999_999_999L, row.TotalDueAmount);
+        Assert.Equal(1, row.StudentCount);
+    }
+
+    [Fact]
     public async Task ConcurrentPayments_GetGaplessDistinctReceiptNumbers()
     {
         using var client = await CreateClientAsync();

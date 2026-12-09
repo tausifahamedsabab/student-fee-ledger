@@ -89,6 +89,10 @@ public class PaymentServiceTests
             CancellationToken cancellationToken = default)
             => Task.FromResult<(IReadOnlyList<Ledger.Application.Students.StudentListItemDto>, int)>((
                 [], Students.Count));
+
+        public Task<IReadOnlyList<Ledger.Application.Reports.BranchDueProgramResult>> GetBranchDueProgramsAsync(
+            Guid branchId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Ledger.Application.Reports.BranchDueProgramResult>>([]);
     }
 
     private sealed class FakeBranchRepository : IBranchRepository

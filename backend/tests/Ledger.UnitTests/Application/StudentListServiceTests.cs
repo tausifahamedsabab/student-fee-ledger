@@ -35,6 +35,10 @@ public class StudentListServiceTests
             return Task.FromResult<(IReadOnlyList<StudentListItemDto>, int)>((
                 ListItems.Skip(skip).Take(take).ToList(), ListItems.Count));
         }
+
+        public Task<IReadOnlyList<Ledger.Application.Reports.BranchDueProgramResult>> GetBranchDueProgramsAsync(
+            Guid branchId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Ledger.Application.Reports.BranchDueProgramResult>>([]);
     }
 
     private sealed class FakePaymentRepository : IPaymentRepository

@@ -10,6 +10,7 @@ It pairs a .NET 10 API (EF Core + PostgreSQL + Redis cache) with a React 18 + Ty
 - **Students** — server-side search (name/mobile), branch/program filters, database paging; list rows carry server-computed `totalPaid`/`due`; details show snapshots, balances, and payment history.
 - **Payments & reversals** — payments are validated against the calculated due under a student-row lock, issued gapless receipt numbers from a transactional per-branch counter, and are idempotent by key (replays return the original record; a reused key with a different payload is a 409). Reversals are full-only corrections in a separate immutable record; original payments are never updated or deleted.
 - **Daily collection** — gross received, reversed-made, and net amounts per branch per Dhaka business day, with separate payments and reversals lists.
+- **Branch dues report** — outstanding student balances for a branch, aggregated by program in SQL (see “Branch Due Report” below).
 - **Persistence & cache** — PostgreSQL is the source of truth for all financial data; Redis caches only the branch and program lists (5-minute default TTL, silently falling back to PostgreSQL).
 
 ## Technology stack
@@ -153,7 +154,7 @@ Base prefix `/api`. Errors are RFC 7807 ProblemDetails: 400 validation, 404 not 
 
 | Area | Endpoints |
 | --- | --- |
-| Branches | `POST /api/branches` · `GET /api/branches?page=&pageSize=` · `GET /api/branches/{id}` |
+| Branches | `POST /api/branches` · `GET /api/branches?page=&pageSize=` · `GET /api/branches/{id}` · `GET /api/branches/{branchId}/dues` (outstanding dues by program) |
 | Programs & courses | `POST /api/programs` (body includes `courses: [{name, fee}]`, created atomically) · `GET /api/programs?page=&pageSize=` (courses embedded) · `GET /api/programs/{id}` · `POST /api/courses` · `GET /api/courses?programId=&page=&pageSize=` · `GET /api/courses/{id}` · `PATCH /api/courses/{id}` (`{fee}`, current fee only) |
 | Admission | `POST /api/students` (canonical; response includes branch, program, snapshotted courses, `initialDueAmount`) · `POST /api/admissions` (retained alias, same service) |
 | Students | `GET /api/students?branchId=&programId=&search=&page=&pageSize=` (list projection incl. `totalPaid`/`due`; page params validated, not clamped) · `GET /api/students/{id}` (snapshots, balances, payment history) |
@@ -166,6 +167,105 @@ Swagger UI and the OpenAPI document are exposed **only** when `ASPNETCORE_ENVIRO
 
 Key rules (see `DECISIONS.md` for rationale): receipt numbers are `<3-digit branch code><7-digit per-branch sequence>` allocated transactionally (gapless; no PostgreSQL sequences); due is calculated (`totalPayable − Σ non-reversed payments`), never stored; payments are immutable — corrections are full reversals only.
 
+## Branch Due Report
+
+`GET /api/branches/{branchId}/dues` returns the outstanding balances of the
+branch’s admitted students, aggregated **in PostgreSQL** by program. Per-student
+due uses exactly the student-details formula
+(`totalPayable − Σ non-reversed payments`); only students with a **positive**
+due contribute to `studentCount` and amounts, so fully-paid students count as
+0/0 and reversed payments restore the due. Programs appear when they have at
+least one admitted student in the branch, including 0/0 rows. Unknown branch
+→ 404. The endpoint is read-only and never cached.
+
+```bash
+curl http://localhost:8080/api/branches/<branchId>/dues
+```
+
+Example response (illustrative values, actual DTO shape):
+
+```json
+{
+  "branchId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "branchName": "Dhanmondi",
+  "branchCode": "101",
+  "totalDueAmount": 13000,
+  "studentCount": 2,
+  "programs": [
+    { "programId": "…", "programName": "Web Development", "studentCount": 1, "totalDueAmount": 6000 },
+    { "programId": "…", "programName": "Graphic Design", "studentCount": 1, "totalDueAmount": 7000 }
+  ]
+}
+```
+
+The frontend **Branch Dues** page (sidebar, and a tab beside Daily Collection)
+renders exactly these server values for the currently selected branch.
+
+## k6 Load Test
+
+`loadtest/payments.js` drives the real `POST /api/payments` endpoint with a
+constant **100 VUs for 60 seconds**. It is guarded so it cannot run
+accidentally against the wrong target: it requires a dedicated test API base
+URL, test branch ID, prepared student IDs, a unique run ID, and
+`LOADTEST_CONFIRM_ISOLATED=true`, and it rejects production-looking URLs.
+There is no authentication in the application, so no token is used. Generated
+output goes to the git-ignored `loadtest/results/`.
+
+Prerequisites: k6 installed natively (see <https://k6.io/docs/getting-started/installation/>)
+**or** Docker (the measured run below used the `grafana/k6` image, k6 v2.4.0).
+Never run it against production or a database with real student/payment data.
+
+```powershell
+# 1) Start the dev stack and prepare dedicated test data (branch + program +
+#    100 students with large payables). Preparation never deletes anything.
+docker compose up -d --build
+.\loadtest\prepare.ps1 -ApiBaseUrl http://localhost:8080/api
+
+# 2) Set the environment variables printed by prepare.ps1, e.g.:
+$env:LOADTEST_API_BASE_URL = 'http://localhost:8080/api'
+$env:LOADTEST_BRANCH_ID = '<branchId from prepare output>'
+$env:LOADTEST_STUDENT_IDS = '<comma-separated ids from prepare output>'
+$env:LOADTEST_RUN_ID = '<runId from prepare output>'
+$env:LOADTEST_CONFIRM_ISOLATED = 'true'
+
+# 3a) Native k6:
+k6 run --summary-export loadtest/results/summary.json loadtest/payments.js
+
+# 3b) …or the Docker image (same script/env; API reached over the Compose network):
+docker run --rm --network student-fee-ledger_default -v "${PWD}\loadtest:/loadtest" -w /loadtest `
+  -e LOADTEST_API_BASE_URL=http://sfl-api:8080 -e LOADTEST_BRANCH_ID=$env:LOADTEST_BRANCH_ID `
+  -e "LOADTEST_STUDENT_IDS=$env:LOADTEST_STUDENT_IDS" -e LOADTEST_RUN_ID=$env:LOADTEST_RUN_ID `
+  -e LOADTEST_CONFIRM_ISOLATED=true `
+  grafana/k6 run --summary-export /loadtest/results/summary.json payments.js
+
+# 4) Verify receipt numbering for exactly this run (SQL correlation via the
+#    k6-<RUN_ID>- idempotency-key prefix; compares against k6 successes):
+.\loadtest\verify-receipts.ps1 -RunId $env:LOADTEST_RUN_ID -BranchId $env:LOADTEST_BRANCH_ID `
+  -SummaryJson .\loadtest\results\summary.json
+```
+
+Interpreting results: `successful_payments` is the custom counter of HTTP 201
+responses; `business_rule_errors` / `infrastructure_errors` split ProblemDetails
+422s from transport/5xx failures. Thresholds are smoke bounds for a local
+single-host stack (`http_req_failed` rate < 5%, p95 < 2000 ms), not production
+SLOs — a crossed threshold is a finding to report, not to tune away silently.
+Because the workload is closed-loop (100 VUs always in flight), latency
+includes queueing behind the per-branch receipt counter and student-row locks.
+
+**Measured baseline (December 2026, actual run — not a guarantee):** Windows
+host, Docker dev stack, k6 v2.4.0 Docker image, dedicated branch `871`
+(“k6 Load Test Branch”, dev database, generated test data only), 100 prepared
+students (payable 100,000,000 each, payment amount 100). Results: **2,146
+successful payments, 0 failed** (4,292/4,292 checks passed), **34.3 req/s**,
+median 2.85 s, **p95 7.23 s** — the `p(95)<2000` threshold was **crossed**
+(process exit non-zero) while the failure-rate threshold passed. Receipt-gap
+verification: **PASS** — 2,146 run payments = 2,146 k6 successes, 2,146 distinct
+receipts, serials 1–2146 with 0 missing, branch counter at 2146. Operational
+note from the same run: afterwards PostgreSQL reported “too many clients”
+(default `max_connections=100` vs. the API’s Npgsql pool) until the API
+container was restarted to release its pool — raise both limits before larger
+runs.
+
 ## Docker & deployment notes
 
 - **Development** (`docker-compose.yml`): PostgreSQL 16 (`pgdata` volume), Redis 7 with AOF (`redis-data`), API built from the repository root context via `backend/Ledger.Api/Dockerfile` (multi-stage .NET 10, non-root `app` user, exposes 8080). The API waits for healthy PostgreSQL/Redis, connects using Compose service names (not `localhost`), and publishes ports on `127.0.0.1` only. Migrations are off by default.
@@ -175,7 +275,7 @@ Key rules (see `DECISIONS.md` for rationale): receipt numbers are `<3-digit bran
 
 ## Verification status
 
-Latest verified audit snapshot (December 2026, commit `8fb3330`, final full-project audit): backend build 0 errors; backend unit tests 148 passed; live PostgreSQL/Redis integration tests 53 passed; frontend unit tests 19 passed; frontend lint and production build passed; Playwright E2E 28 passed. These are point-in-time results, not guarantees for future changes. The concurrency tests assert correctness invariants (gapless receipts, exact success/failure counts); **no throughput/load-test results exist in this repository**, so no capacity numbers are claimed.
+Latest verified snapshot (December 2026, branch-dues + load-test milestone): backend build 0 errors; backend unit tests 151 passed; live PostgreSQL/Redis integration tests 55 passed; frontend unit tests 21 passed; frontend lint and production build passed; Playwright E2E 30 passed. These are point-in-time results, not guarantees for future changes. The concurrency tests assert correctness invariants (gapless receipts, exact success/failure counts). A measured k6 baseline now exists — see “k6 Load Test” below — but it is a single-host Docker measurement, not a production capacity claim.
 
 ## Project rules & further reading
 

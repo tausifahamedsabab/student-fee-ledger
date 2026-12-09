@@ -433,3 +433,39 @@ for current behavior:
   with the deployed hostnames.
 - **Secret management** (platform secret store / rotation) instead of
   environment files on a single host.
+
+37. **Branch due report aggregation:** `GET /api/branches/{id}/dues`
+    aggregates in a single PostgreSQL query (raw SQL in
+    `StudentRepository`, the same pattern as the receipt allocator): a
+    per-student CTE computes due with the student-details formula, then
+    groups by program counting/summing only positive dues. An EF
+    `GroupBy` translation was attempted first and failed at runtime
+    against live PostgreSQL (HTTP 500 in integration tests), so the
+    explicit SQL form is kept — verified by the BranchDues integration
+    tests (program grouping, reversal restoration, branch isolation,
+    empty branch → 200 with zeros, unknown branch → 404, exact `long`
+    arithmetic at 9×10¹²). `studentCount` means students with a positive
+    outstanding due; programs with students but no positive dues appear
+    as 0/0 rows. Nothing is cached (§34).
+38. **Load-test isolation and measured baseline:** the k6 test
+    (`loadtest/payments.js`) requires an explicit isolated-environment
+    opt-in plus dedicated branch/student/run identifiers, rejects
+    production-looking URLs, and never falls back to a default target.
+    Test data is prepared through the public APIs only (large-payable
+    students, one per VU) so business-rule rejections do not pollute the
+    measurement; every iteration is a new payment with a unique
+    `k6-<RUN_ID>-vu<VU>-it<ITER>` idempotency key, which doubles as the
+    SQL correlation key for receipt-gap verification
+    (`verify-receipts.sql`): count vs. k6 successes, distinct receipts,
+    serial contiguity within the run's range, counter position.
+    First measured run (December 2026, local Docker dev stack, k6 v2.4.0
+    via the `grafana/k6` image): 100 VU × 60 s produced 2,146 successful
+    payments and 0 failures at 34.3 req/s with median 2.85 s / p95
+    7.23 s — the configured p95 smoke threshold was crossed. That latency
+    is closed-loop queueing behind the per-branch counter row lock
+    (§31) plus student-row locks on a single host; it is a baseline for
+    regression comparison, not a capacity guarantee. The same run also
+    exhausted PostgreSQL's default `max_connections` (100) through the
+    API's Npgsql pool until the API container was restarted — pool/connection
+    limits must be revisited before any larger run. Receipt-gap check:
+    PASS (2,146 distinct serials 1–2146, 0 missing, counter 2146).

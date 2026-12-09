@@ -5,6 +5,7 @@ import type { DailyReversal, Payment } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
 import { MSIcon } from '../components/MSIcon';
 import { PageContainer } from '../components/PageContainer';
+import { ReportTabs } from '../components/ReportTabs';
 import { ErrorState, NoBranchEmptyState } from '../components/StateViews';
 import { inputClassName, PRIMARY_BUTTON_CLASSES } from '../components/formClasses';
 import { useBranch } from '../context/BranchContext';
@@ -38,6 +39,7 @@ export function DailyCollection() {
   if (!selectedBranch) {
     return (
       <PageContainer title="Daily Collection" description="Branch-wise collection for cash reconciliation. Days follow Bangladesh time (BST).">
+        <ReportTabs active="daily" />
         <NoBranchEmptyState />
       </PageContainer>
     );
@@ -160,6 +162,8 @@ export function DailyCollection() {
       title="Daily Collection"
       description="Branch-wise collection for cash reconciliation. Days follow Bangladesh time (BST)."
     >
+      <ReportTabs active="daily" />
+
       {/* Filter card */}
       <section className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
         <form onSubmit={handleViewReport} className="flex flex-wrap items-end gap-4">

@@ -12,6 +12,7 @@ import { apiClient, withQuery } from './client';
 import type {
   AdmissionResponse,
   Branch,
+  BranchDueReport,
   Course,
   CreateAdmissionRequest,
   CreateBranchRequest,
@@ -153,6 +154,11 @@ export async function reversePayment(
 // ---------------------------------------------------------------------------
 // Daily collection
 // ---------------------------------------------------------------------------
+
+/** Outstanding dues for a branch, aggregated by program (server-side SQL). */
+export async function getBranchDues(branchId: string): Promise<BranchDueReport> {
+  return apiClient.get<BranchDueReport>(`/branches/${branchId}/dues`);
+}
 
 /** `dateInput` is a Dhaka business date (YYYY-MM-DD). Canonical B8 route. */
 export async function getDailyCollection(branchId: string, dateInput: string): Promise<DailyCollection> {

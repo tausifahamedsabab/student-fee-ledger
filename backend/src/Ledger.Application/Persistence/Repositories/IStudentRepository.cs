@@ -1,3 +1,4 @@
+using Ledger.Application.Reports;
 using Ledger.Application.Students;
 using Ledger.Domain.Entities;
 
@@ -29,5 +30,17 @@ public interface IStudentRepository
         string? searchTerm,
         int skip,
         int take,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Aggregates outstanding due per program for one branch in SQL:
+    /// due per student is `totalPayable − SUM(non-reversed payments)`
+    /// (identical to student details); only positive dues contribute to
+    /// the count/total. Programs appear when they have at least one
+    /// admitted student in the branch (0/0 when fully paid), ordered by
+    /// program name. No student/payment rows are materialized.
+    /// </summary>
+    Task<IReadOnlyList<BranchDueProgramResult>> GetBranchDueProgramsAsync(
+        Guid branchId,
         CancellationToken cancellationToken = default);
 }

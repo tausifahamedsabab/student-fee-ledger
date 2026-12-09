@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast';
 import { PRIMARY_BUTTON_CLASSES } from './components/formClasses';
 import { BranchProvider } from './context/BranchContext';
 import { Admission } from './pages/Admission';
+import { BranchDues } from './pages/BranchDues';
 import { DailyCollection } from './pages/DailyCollection';
 import { Setup } from './pages/Setup';
 import { StudentDetails } from './pages/StudentDetails';
@@ -45,6 +46,7 @@ export default function App() {
                 <Route path="/students" element={<Students />} />
                 <Route path="/students/:id" element={<StudentDetails />} />
                 <Route path="/daily-collection" element={<DailyCollection />} />
+                <Route path="/branch-dues" element={<BranchDues />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>

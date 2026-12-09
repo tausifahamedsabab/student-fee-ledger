@@ -20,6 +20,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'New Admission', to: '/admission', icon: 'person_add' },
   { label: 'Students', to: '/students', icon: 'groups' },
   { label: 'Daily Collection', to: '/daily-collection', icon: 'receipt_long' },
+  { label: 'Branch Dues', to: '/branch-dues', icon: 'account_balance' },
 ];
 
 function navClass(isActive: boolean): string {

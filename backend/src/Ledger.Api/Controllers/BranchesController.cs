@@ -12,7 +12,8 @@ namespace Ledger.Api.Controllers;
 [Route("api/branches")]
 public sealed class BranchesController(
     IBranchService branches,
-    IDailyCollectionService dailyCollection) : ControllerBase
+    IDailyCollectionService dailyCollection,
+    IBranchDueReportService branchDues) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<BranchResponse>> Create(
@@ -62,5 +63,19 @@ public sealed class BranchesController(
 
         var result = await dailyCollection.GetAsync(branchIdValue, dhakaDate, cancellationToken);
         return Ok(DailyCollectionResponse.From(result));
+    }
+
+    /// <summary>
+    /// Outstanding dues for a branch, aggregated by program. Student
+    /// counts include only students with a positive outstanding due;
+    /// unknown branches return 404.
+    /// </summary>
+    [HttpGet("{branchId:guid}/dues")]
+    public async Task<ActionResult<BranchDueReportResponse>> GetDues(
+        Guid branchId,
+        CancellationToken cancellationToken)
+    {
+        var result = await branchDues.GetAsync(branchId, cancellationToken);
+        return Ok(BranchDueReportResponse.From(result));
     }
 }
