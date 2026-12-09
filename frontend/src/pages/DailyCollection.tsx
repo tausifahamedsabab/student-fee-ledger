@@ -1,17 +1,20 @@
-import { useCallback, useState } from 'react';
-import { Banknote, Printer, ReceiptText, RotateCcw, Wallet } from 'lucide-react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { getDailyCollection } from '../api/services';
-import type { Payment } from '../api/types';
+import type { DailyReversal, Payment } from '../api/types';
 import { DataTable, type DataTableColumn } from '../components/DataTable';
+import { MSIcon } from '../components/MSIcon';
 import { PageContainer } from '../components/PageContainer';
-import { InfoBanner, NoBranchEmptyState } from '../components/StateViews';
-import { StatCard } from '../components/StatCard';
+import { ErrorState, NoBranchEmptyState } from '../components/StateViews';
+import { inputClassName, PRIMARY_BUTTON_CLASSES } from '../components/formClasses';
 import { useBranch } from '../context/BranchContext';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
-  formatDhakaDateTime,
-  getTodayDhakaDateInputValue,
+  dhakaDateInputToStartOfDayUtc,
+  formatDhaka,
+  formatDhakaDate,
   isValidDateInputValue,
+  todayInDhaka,
 } from '../utils/dhakaTime';
 import { formatTaka } from '../utils/money';
 
@@ -20,9 +23,10 @@ function shortId(id: string): string {
 }
 
 export function DailyCollection() {
-  const { selectedBranch, selectedBranchId } = useBranch();
-  const [dateInput, setDateInput] = useState<string>(() => getTodayDhakaDateInputValue());
-  const dateError = isValidDateInputValue(dateInput) ? undefined : 'Choose a valid date.';
+  const { branches, selectedBranch, selectedBranchId, selectBranch } = useBranch();
+  const [dateInput, setDateInput] = useState<string>(() => todayInDhaka());
+  const dateValid = isValidDateInputValue(dateInput);
+  const dateError = dateValid ? undefined : 'Choose a valid date.';
 
   const fetchReport = useCallback(async () => {
     if (!selectedBranchId || !isValidDateInputValue(dateInput)) return null;
@@ -33,34 +37,40 @@ export function DailyCollection() {
 
   if (!selectedBranch) {
     return (
-      <PageContainer title="Daily Collection" description="Daily receipts by Dhaka business day.">
+      <PageContainer title="Daily Collection" description="Branch-wise collection for cash reconciliation. Days follow Bangladesh time (BST).">
         <NoBranchEmptyState />
       </PageContainer>
     );
   }
 
-  const columns: DataTableColumn<Payment>[] = [
+  const paymentColumns: DataTableColumn<Payment>[] = [
     {
       key: 'receipt',
-      header: 'Receipt No.',
+      header: 'Receipt No',
       render: (payment) => (
-        <span className="font-mono text-[13px] font-medium text-slate-900">{payment.receiptNo}</span>
+        <span className="font-mono text-mono-sm tabular-nums text-on-surface">{payment.receiptNo}</span>
       ),
     },
     {
       key: 'student',
       header: 'Student',
       render: (payment) => (
-        <span className="font-mono text-xs text-slate-500" title={payment.studentId}>
+        <Link
+          to={`/students/${payment.studentId}`}
+          title={payment.studentId}
+          className="font-mono text-mono-sm tabular-nums text-primary hover:underline"
+        >
           {shortId(payment.studentId)}
-        </span>
+        </Link>
       ),
     },
     {
-      key: 'time',
-      header: 'Received (Dhaka)',
+      key: 'received',
+      header: 'Received at (BST)',
       render: (payment) => (
-        <span className="text-slate-500">{formatDhakaDateTime(payment.receivedAtUtc)}</span>
+        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+          {formatDhaka(payment.receivedAtUtc)}
+        </span>
       ),
     },
     {
@@ -68,11 +78,11 @@ export function DailyCollection() {
       header: 'Status',
       render: (payment) =>
         payment.isReversed ? (
-          <span className="inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 ring-1 ring-rose-200">
+          <span className="inline-flex items-center rounded-full bg-reversed-container px-2 py-1 font-label text-label-sm text-on-reversed-container">
             Reversed
           </span>
         ) : (
-          <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
+          <span className="inline-flex items-center rounded-full bg-success-container px-2 py-1 font-label text-label-sm text-on-success-container">
             Posted
           </span>
         ),
@@ -82,99 +92,208 @@ export function DailyCollection() {
       header: 'Amount',
       align: 'right',
       render: (payment) => (
-        <span className="font-semibold text-slate-900">{formatTaka(payment.amount)}</span>
+        <span className="font-mono text-mono-md tabular-nums text-on-surface">{formatTaka(payment.amount)}</span>
       ),
     },
   ];
 
+  const reversalColumns: DataTableColumn<DailyReversal>[] = [
+    {
+      key: 'receipt',
+      header: 'Receipt No',
+      render: (reversal) => (
+        <span className="font-mono text-mono-sm tabular-nums text-reversed">{reversal.receiptNo}</span>
+      ),
+    },
+    {
+      key: 'student',
+      header: 'Student',
+      render: (reversal) => (
+        <Link
+          to={`/students/${reversal.studentId}`}
+          className="font-title text-title-sm text-primary hover:underline"
+        >
+          {reversal.studentName}
+        </Link>
+      ),
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
+      align: 'right',
+      render: (reversal) => (
+        <span className="font-mono text-mono-md tabular-nums text-error line-through">
+          −{formatTaka(reversal.amount)}
+        </span>
+      ),
+    },
+    {
+      key: 'reversedAt',
+      header: 'Reversed at (BST)',
+      render: (reversal) => (
+        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+          {formatDhaka(reversal.reversedAtUtc)}
+        </span>
+      ),
+    },
+    {
+      key: 'reason',
+      header: 'Reason',
+      render: (reversal) => (
+        <span className="font-body text-body-sm text-on-surface-variant">{reversal.reason}</span>
+      ),
+    },
+  ];
+
+  const receiptCount = report?.receiptCount ?? report?.payments.length ?? 0;
+  const reversedCount = report?.reversedCount ?? report?.reversals.length ?? 0;
+  const totalReversedAmount = report?.totalReversedAmount ?? report?.reversedAmount ?? 0;
+  const humanDate = dateValid ? formatDhakaDate(dhakaDateInputToStartOfDayUtc(dateInput)) : '';
+
+  const handleViewReport = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    reload();
+  };
+
   return (
     <PageContainer
       title="Daily Collection"
-      description={`Receipts issued by ${selectedBranch.name} on the selected Dhaka business day (server-computed totals).`}
-      actions={
-        <>
-          <div>
-            <label htmlFor="collection-date" className="sr-only">
-              Collection date
+      description="Branch-wise collection for cash reconciliation. Days follow Bangladesh time (BST)."
+    >
+      {/* Filter card */}
+      <section className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
+        <form onSubmit={handleViewReport} className="flex flex-wrap items-end gap-4">
+          <div className="flex min-w-[220px] flex-1 flex-col gap-1 sm:flex-none">
+            <label htmlFor="report-branch" className="font-label text-label-md text-on-surface">
+              Branch
             </label>
-            <input
-              id="collection-date"
-              type="date"
-              value={dateInput}
-              max={getTodayDhakaDateInputValue()}
-              onChange={(event) => setDateInput(event.target.value)}
-              className={`rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:outline-none focus:ring-2 ${
-                dateError
-                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/25'
-                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-500/30'
-              }`}
-            />
+            <select
+              id="report-branch"
+              value={selectedBranchId ?? ''}
+              disabled={branches.length === 0}
+              onChange={(event) => selectBranch(event.target.value)}
+              className={inputClassName()}
+            >
+              {branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex min-w-[200px] flex-col gap-1">
+            <label htmlFor="collection-date" className="font-label text-label-md text-on-surface">
+              Date (BST)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="collection-date"
+                type="date"
+                value={dateInput}
+                max={todayInDhaka()}
+                onChange={(event) => setDateInput(event.target.value)}
+                className={`${inputClassName(dateError)} font-mono tabular-nums`}
+              />
+              {humanDate ? (
+                <span className="whitespace-nowrap font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                  {humanDate}
+                </span>
+              ) : null}
+            </div>
             {dateError ? (
-              <p role="alert" className="mt-1 text-xs text-rose-600">
+              <p role="alert" className="font-body text-body-sm text-error">
                 {dateError}
               </p>
             ) : null}
           </div>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-          >
-            <Printer className="h-4 w-4" aria-hidden="true" />
-            Print report
+          <button type="submit" disabled={loading} className={PRIMARY_BUTTON_CLASSES}>
+            <MSIcon name="receipt_long" className="text-[18px]" />
+            View report
           </button>
+        </form>
+      </section>
+
+      {error ? (
+        <div className="rounded-xl border border-outline-variant bg-surface-container-lowest">
+          <ErrorState message={error} onRetry={reload} />
+        </div>
+      ) : (
+        <>
+          {/* Summary cards (server-computed totals only) */}
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Daily collection summary">
+            <div className="flex h-full flex-col justify-between gap-1 rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
+              <span className="font-label text-label-md text-on-surface-variant">Total Collected</span>
+              <span className="font-mono text-display-sm tabular-nums text-on-surface">
+                {loading && !report ? '…' : formatTaka(report?.totalCollectedAmount ?? 0)}
+              </span>
+              <span className="font-body text-body-sm text-on-surface-variant">
+                Gross received on this date · {selectedBranch.code}
+              </span>
+            </div>
+            <div className="flex h-full flex-col justify-between gap-1 rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
+              <span className="font-label text-label-md text-on-surface-variant">Total Reversed</span>
+              <span className="font-mono text-display-sm tabular-nums text-error">
+                {loading && !report ? '…' : totalReversedAmount > 0 ? `−${formatTaka(totalReversedAmount)}` : formatTaka(0)}
+              </span>
+              <span className="font-body text-body-sm text-on-surface-variant">
+                {reversedCount} reversal{reversedCount === 1 ? '' : 's'} made on this date
+              </span>
+            </div>
+            <div className="flex h-full flex-col justify-between gap-1 rounded-xl border-2 border-primary bg-secondary-container/35 p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label text-label-md text-primary">Net Collection</span>
+                <MSIcon name="account_balance" className="text-[18px] text-primary" />
+              </div>
+              <span className="font-mono text-display-sm tabular-nums text-primary">
+                {loading && !report ? '…' : formatTaka(report?.netAmount ?? 0)}
+              </span>
+              <span className="font-body text-body-sm text-on-surface-variant">Collected − reversed</span>
+            </div>
+            <div className="flex h-full flex-col justify-between gap-1 rounded-xl border border-outline-variant bg-surface-container-lowest p-6">
+              <span className="font-label text-label-md text-on-surface-variant">Number of receipts</span>
+              <span className="font-mono text-display-sm tabular-nums text-on-surface">
+                {loading && !report ? '…' : String(receiptCount)}
+              </span>
+              <span className="font-body text-body-sm text-on-surface-variant">
+                {report ? `${report.postedCount} posted` : 'Payments received on this date'}
+              </span>
+            </div>
+          </section>
+
+          <section aria-labelledby="payments-received-heading" className="flex flex-col gap-3">
+            <h2 id="payments-received-heading" className="font-headline text-title-lg text-on-surface">
+              Payments received on this day
+            </h2>
+            <DataTable
+              columns={paymentColumns}
+              rows={report?.payments ?? []}
+              rowKey={(payment) => payment.id}
+              caption={`Payments collected on ${dateInput}`}
+              loading={loading}
+              emptyTitle="No collections on this day"
+              emptyDescription="Try another date, or switch branch from the header."
+            />
+          </section>
+
+          <section aria-labelledby="reversals-made-heading" className="flex flex-col gap-3">
+            <h2 id="reversals-made-heading" className="font-headline text-title-lg text-on-surface">
+              Reversals made on this day
+            </h2>
+            <DataTable
+              columns={reversalColumns}
+              rows={report?.reversals ?? []}
+              rowKey={(reversal) => reversal.reversalId}
+              caption={`Reversals made on ${dateInput}`}
+              loading={loading}
+              emptyTitle="No reversals on this day"
+              emptyDescription="No payment was reversed on this date for this branch."
+            />
+            <p className="px-1 font-body text-body-sm text-on-surface-variant">
+              Reversals are counted on the day they were reversed, in the branch of the original payment.
+            </p>
+          </section>
         </>
-      }
-    >
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Collected"
-          value={loading ? '…' : formatTaka(report?.totalCollectedAmount ?? 0)}
-          subtitle={`${selectedBranch.code} · ${dateInput} (Dhaka)`}
-          icon={Banknote}
-          tone="emerald"
-        />
-        <StatCard
-          title="Receipts issued"
-          value={loading ? '…' : String(report?.postedCount ?? 0)}
-          subtitle="Posted payments (server count)"
-          icon={ReceiptText}
-          tone="indigo"
-        />
-        <StatCard
-          title="Reversed payments"
-          value={String(report?.reversedCount ?? 0)}
-          subtitle="Excluded from the collected total"
-          icon={RotateCcw}
-          tone="rose"
-        />
-        <StatCard
-          title="Reversed amount"
-          value={formatTaka(report?.reversedAmount ?? 0)}
-          subtitle="Full reversals only"
-          icon={Wallet}
-          tone="amber"
-        />
-      </div>
-
-      <InfoBanner>
-        Receipt numbers are gapless per branch and assigned transactionally with
-        each payment. A payment cannot exceed the student’s outstanding due
-        (total payable minus non-reversed payments), validated by the server
-        under lock.
-      </InfoBanner>
-
-      <DataTable
-        columns={columns}
-        rows={report?.payments ?? []}
-        rowKey={(payment) => payment.id}
-        caption={`Payments collected on ${dateInput}`}
-        loading={loading}
-        error={error}
-        onRetry={reload}
-        emptyTitle="No collections on this day"
-        emptyDescription="Try another date, or switch branch from the header."
-      />
+      )}
     </PageContainer>
   );
 }
