@@ -501,3 +501,21 @@ for current behavior:
     internal-only with environment-required secrets. CI asserts the
     rendered development config contains exactly three loopback-bound
     published ports.
+
+41. **Connection pool sizing (R4):** with no explicit settings, the API's
+    Npgsql pool defaulted to 100 connections against PostgreSQL's default
+    `max_connections=100` (97 usable after the superuser reserve) — the
+    API alone could saturate the server, which was observed live during
+    the k6 run (new connections refused until the API restarted). Both
+    Compose files now set PostgreSQL `max_connections=200` (startup
+    parameter; existing volumes unaffected) and cap the API pool at
+    `Maximum Pool Size=50`. Sizing rule for more instances:
+    `instances × pool ≤ max_connections − reserve` (keep ≥50 headroom
+    for admin/test connections). DbContext lifetime (scoped per request)
+    and transaction scope were audited and are correct: connections are
+    borrowed only for queries/transactions, and payment transactions
+    hold the student/counter locks only for the short lock→validate→
+    allocate→insert sequence. Integration tests share one in-process
+    Npgsql pool per connection string and run serialized
+    (`DisableTestParallelization`), so their default-sized pool stays
+    well below the raised server limit. No application code changed.

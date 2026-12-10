@@ -115,6 +115,19 @@ jobs:
           echo "loopback-bound published ports: $count"
           test "$count" -eq 3
 
+      - name: Assert PostgreSQL connection headroom is configured
+        run: |
+          docker compose config | grep -q "max_connections=200"
+          docker compose config | tr "\n" " " | grep -Eq "Maximum +Pool +Size=50"
+          POSTGRES_DB=student_fee_ledger POSTGRES_USER=sfl_ci \
+          POSTGRES_PASSWORD=ci-only-not-a-secret REDIS_PASSWORD=ci-only-not-a-secret \
+          CORS_ALLOWED_ORIGINS=https://example.vercel.app \
+            docker compose -f docker-compose.prod.yml config | grep -q "max_connections=200"
+          POSTGRES_DB=student_fee_ledger POSTGRES_USER=sfl_ci \
+          POSTGRES_PASSWORD=ci-only-not-a-secret REDIS_PASSWORD=ci-only-not-a-secret \
+          CORS_ALLOWED_ORIGINS=https://example.vercel.app \
+            docker compose -f docker-compose.prod.yml config | tr "\n" " " | grep -Eq "Maximum +Pool +Size=50"
+
       - name: Validate production Compose
         env:
           POSTGRES_DB: student_fee_ledger

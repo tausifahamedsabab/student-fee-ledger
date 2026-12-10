@@ -11,6 +11,7 @@
 services:
   postgres:
     image: postgres:16
+    command: ["postgres", "-c", "max_connections=200"]
     container_name: sfl-postgres
     restart: unless-stopped
     environment:
@@ -62,7 +63,7 @@ services:
       ASPNETCORE_URLS: http://+:8080
       # Service names below are the Compose service names — they resolve on
       # the internal Docker network regardless of host ports.
-      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-ledger}
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-ledger};Maximum Pool Size=50
       ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-change-me-dev-only},abortConnect=false
       # Opt-in startup migrations (used by CI E2E; default off locally).
       Database__AutoMigrate: ${DATABASE_AUTO_MIGRATE:-false}
