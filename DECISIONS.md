@@ -549,3 +549,21 @@ for current behavior:
     process from `LEDGER_TEST_CONNECTION_STRING` (dropped at exit),
     because a long-lived shared test database eventually exhausts the
     3-digit branch-code space; test classes remain serialized.
+
+44. **Load-test distribution, counter trade-off, post-tuning rerun:** the
+    k6 workload (`loadtest/payments.js`) sends all 100 VUs to **one**
+    dedicated branch, each VU pinned to its own prepared student
+    (100 students, round-robin by VU id), amount 100, unique idempotency
+    keys per iteration. Receipt allocation therefore serializes on the
+    single per-branch counter row (§31): gapless numbering is a hard
+    business rule, so this serialization is accepted deliberately — the
+    critical section is one indexed UPDATE + INSERT, and measured
+    throughput (~33 req/s closed-loop on a single Docker host) is the
+    price of that guarantee, not an accident. A post-pool-tuning rerun
+    (December 2026, `max_connections=200`, API pool 50, fresh-clone
+    stack) measured 2,035 successes / 0 failures at 32.5 req/s, median
+    2.77 s, p95 5.52 s, receipt-gap PASS (serials 1–2035). Compared with
+    the pre-tuning baseline (2,146 / 34.3 req/s / p95 7.23 s) this is
+    within run-to-run variance; **no improvement is claimed** — the
+    tuning (§41) prevents connection exhaustion, it does not raise the
+    counter-serialized ceiling.

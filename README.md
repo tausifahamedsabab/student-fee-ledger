@@ -250,7 +250,8 @@ successful payments, 0 failed** (4,292/4,292 checks passed), **34.3 req/s**,
 median 2.85 s, **p95 7.23 s** — the `p(95)<2000` threshold was **crossed**
 (process exit non-zero) while the failure-rate threshold passed. Receipt-gap
 verification: **PASS** — 2,146 run payments = 2,146 k6 successes, 2,146 distinct
-receipts, serials 1–2146 with 0 missing, branch counter at 2146. Operational
+receipts, serials 1–2146 with 0 missing, branch counter at 2146. Workload distribution (both runs): **one branch, 100 prepared students, one student pinned per VU** (round-robin over the prepared IDs), payment amount 100 — so all 100 VUs contend on the single branch’s receipt counter, by design measuring the gapless-allocation path.
+Post-tuning rerun (December 2026, identical workload under `max_connections=200` / API pool 50): **2,035 successful, 0 failed, 32.5 req/s, median 2.77 s, p95 5.52 s**, receipt-gap check **PASS** (2,035 distinct serials 1–2035). This is comparable to the pre-tuning run within run-to-run variance; **no performance improvement is claimed** — the bottleneck remains the intentional per-branch counter serialization, and the pool change’s purpose was preventing connection exhaustion, not raising throughput.Operational
 note from the same run: afterwards PostgreSQL reported “too many clients”
 (default `max_connections=100` vs. the API’s Npgsql pool) until the API
 container was restarted to release its pool — raise both limits before larger
