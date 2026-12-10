@@ -75,26 +75,18 @@ public sealed class PaymentRepository : IPaymentRepository
 
     public async Task<long> GetNetPaidAmountByStudentAsync(Guid studentId, CancellationToken cancellationToken = default)
     {
-        var amounts = await _context.Payments
+        // Database-side aggregate (same predicate the student list
+        // projection uses): SUM of amounts for payments with no reversal.
+        // The nullable selector makes SUM over zero rows evaluate to null
+        // in SQL, which coalesces to zero here. Runs on the caller's
+        // connection/transaction (inside the student-row lock during
+        // collection and reversal) and is fully parameterized by EF.
+        var netPaid = await _context.Payments
             .AsNoTracking()
-            .Where(p => p.StudentId == studentId)
-            .Select(p => new
-            {
-                p.Amount,
-                IsReversed = p.Reversal != null,
-            })
-            .ToListAsync(cancellationToken);
+            .Where(p => p.StudentId == studentId && p.Reversal == null)
+            .SumAsync(p => (long?)p.Amount, cancellationToken);
 
-        long netPaid = 0;
-        foreach (var row in amounts)
-        {
-            if (!row.IsReversed)
-            {
-                netPaid = checked(netPaid + row.Amount);
-            }
-        }
-
-        return netPaid;
+        return netPaid ?? 0L;
     }
 
     public async Task<IReadOnlyList<Payment>> GetByBranchAndReceivedAtUtcRangeAsync(

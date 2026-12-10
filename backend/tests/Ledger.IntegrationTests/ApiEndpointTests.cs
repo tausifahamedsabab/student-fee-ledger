@@ -1074,6 +1074,45 @@ public class ApiEndpointTests
     }
 
     [Fact]
+    public async Task NetPaid_AggregatesActivePayments_ExcludesReversed_AndOverpaymentRejected()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        async Task<StudentDetailsResponse> DetailsAsync()
+            => (await client.GetFromJsonAsync<StudentDetailsResponse>(
+                $"/api/students/{student.Id}", JsonOptions))!;
+
+        // No payments yet: net paid is zero, full payable remains due.
+        var initial = await DetailsAsync();
+        Assert.Equal(0L, initial.NetPaidAmount);
+        Assert.Equal(10000L, initial.DueAmount);
+
+        // Multiple active payments sum in the database aggregate.
+        var first = await PayAsync(client, branch.Id, student.Id, 1000L);
+        await PayAsync(client, branch.Id, student.Id, 2500L);
+        var afterPayments = await DetailsAsync();
+        Assert.Equal(3500L, afterPayments.NetPaidAmount);
+        Assert.Equal(6500L, afterPayments.DueAmount);
+
+        // Overpayment beyond the remaining due is still rejected (422)
+        // by the same in-lock validation.
+        var overpay = await PostPaymentAsync(client, branch.Id, student.Id, 7000L);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, overpay.StatusCode);
+
+        // Reversing one payment excludes it from net paid and restores due.
+        var reversal = await PostReversalAsync(client, first.Id);
+        Assert.Equal(HttpStatusCode.Created, reversal.StatusCode);
+        var afterReversal = await DetailsAsync();
+        Assert.Equal(2500L, afterReversal.NetPaidAmount);
+        Assert.Equal(7500L, afterReversal.DueAmount);
+    }
+    [Fact]
     public async Task ConcurrentPayments_GetGaplessDistinctReceiptNumbers()
     {
         using var client = await CreateClientAsync();
