@@ -109,6 +109,12 @@ jobs:
           cp .env.example .env
           docker compose config --quiet
 
+      - name: Assert development ports are loopback-bound
+        run: |
+          count=$(docker compose config | grep -c "host_ip: 127.0.0.1" || true)
+          echo "loopback-bound published ports: $count"
+          test "$count" -eq 3
+
       - name: Validate production Compose
         env:
           POSTGRES_DB: student_fee_ledger

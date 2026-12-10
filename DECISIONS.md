@@ -487,3 +487,17 @@ for current behavior:
     regression test proves two namespaces sharing one Redis cannot read
     each other's entries. Production behaviour is unchanged apart from
     the key prefix.
+
+40. **Development port bindings (R2):** the development Compose file binds
+    PostgreSQL, Redis, and API host ports explicitly to `127.0.0.1`
+    (configurable via `POSTGRES_PORT`/`REDIS_PORT`/`API_PORT`), so the
+    data services — which use committed development placeholder
+    credentials — are unreachable from the LAN. The API was already
+    loopback-bound; PostgreSQL/Redis previously published on all
+    interfaces, contradicting the loopback-only statements in §10 and
+    the README (now accurate). Production Compose is unchanged: it
+    publishes only the API port (all interfaces, for the TLS-terminating
+    reverse proxy/provider in front of it) and keeps PostgreSQL/Redis
+    internal-only with environment-required secrets. CI asserts the
+    rendered development config contains exactly three loopback-bound
+    published ports.
