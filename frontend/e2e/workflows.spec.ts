@@ -235,6 +235,9 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
 
   test('collect payment: receipt issued, duplicate submit prevented', async ({ page }) => {
     await page.goto(`/students/${studentId}`);
+    // The cashier branch comes from the header selection: make sure the
+    // student's branch is selected (a previous test may have switched it).
+    await selectCreatedBranch(page);
     await page.getByRole('button', { name: 'Collect payment' }).click();
     await page.getByLabel('Amount (Taka)').fill('1000');
 
