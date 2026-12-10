@@ -82,11 +82,11 @@ only in Development (§16).
    required no model changes, so no new migration was generated. The API
    does not auto-apply migrations on startup.
 8. **Timestamps:** clients may optionally supply a received timestamp
-   (named `enrolledAtUtc`/`paidAtUtc` in the first implementation; the
-   current payment field is `receivedAtUtc`); values must have zero UTC
-   offset or the request is rejected with 400. When omitted, the server
-   clock (`IClock`, UTC) is used. No future-date or clock-skew validation
-   is implemented on the backend (see §34).
+   (payment field `receivedAt`; `receivedAtUtc` is accepted as an alias).
+   Any UTC offset is accepted and converted to UTC. A future instant is
+   rejected with 400 (field `receivedAt`). When omitted, the server
+   clock (`IClock`, UTC) is used. Backdated (past) times are allowed
+   (see §35 and §45).
 9. **Frontend alignment (done):** the frontend now targets this API
    contract exactly — mock DTOs (`AcademicClass`, `FeeHead`,
    `discountBasisPoints`, payment method `Bank`, guardian/class fields)
@@ -108,9 +108,9 @@ only in Development (§16).
     removed, and DB conflict responses are generic (no SQL details leak).
 11. **Reversal concurrency:** two concurrent reversals of the same payment
     race on the unique index `ux_payment_reversals_payment_id`; exactly
-    one commits and the loser surfaces as 409 (unique violation) or 422
-    (domain guard) depending on timing — both are correct, PostgreSQL is
-    the arbiter. Covered by a live integration test.
+    one commits and the loser surfaces as 409 (already reversed), whether
+    it is caught by the unique violation or by the domain guard —
+    PostgreSQL is the arbiter. Covered by a live integration test.
 12. **Production configuration:** no credentials in committed config —
     connection strings come from `ConnectionStrings__*` environment
     variables (local Compose supplies dev placeholders from `.env`;
@@ -168,7 +168,7 @@ only in Development (§16).
       (`total_payable − SUM(non-reversed payments)`) and allocating the
       receipt number, so concurrent payments cannot overpay; distinct-key
       concurrent reversals of one payment resolve to exactly one reversal
-      (loser: 422 already-reversed).
+      (loser: 409 already-reversed).
     - Migration: the pre-production `InitialCreate` was replaced by a
       fresh baseline for the new schema after confirming the dev/test
       databases contained only generated test data (they were dropped
@@ -346,22 +346,23 @@ only in Development (§16).
     paused processes) can fail open. PostgreSQL row locks, unique
     indexes, and transactions are the arbitration mechanism; Redis is
     cache-only (§18, §33) and is never load-bearing for money movement.
-33. **Idempotency:** every payment carries a required idempotency key
-    (body field; the frontend also sends it as the `Idempotency-Key`
-    header and reuses the same key across retries, regenerating it only
-    when the form is reopened — see §29). A replay with the same key and
-    the same payload (student/branch/amount) returns the original record
-    with 200 and consumes no receipt number; the same key with a
+33. **Idempotency:** a payment may carry an idempotency key (the
+    `Idempotency-Key` header, or the body field as a fallback). It is
+    optional: when none is supplied the server generates a one-off key
+    and the payment is simply not replayable. The frontend always sends
+    a UUID key in the header, reuses it across retries, and regenerates
+    it only when the form is reopened (see §29). A replay with the same
+    key and the same payload (student/branch/amount) returns the original
+    record with 200 and consumes no receipt number; the same key with a
     different payload is a 409 (`EnsureSamePaymentPayload`). Concurrent
     duplicates are arbitrated by the unique index on `idempotency_key`:
     the loser's transaction rolls back, the UnitOfWork translates
     SQLSTATE 23505 to `DuplicateKeyException`, and the service replays
-    the winner. Reversal keys are UUIDs taken from the `Idempotency-Key`
-    header when present (400 if malformed), else the body field (§24);
-    the same key for a different payment is a 409, while distinct keys
-    racing one payment resolve to exactly one reversal (unique index on
-    `payment_id`), the loser replaying or receiving 422
-    already-reversed.
+    the winner. Reversal keys are optional too; when supplied they must
+    be UUIDs (header preferred, else the body field; 400 if malformed,
+    §24), and the same key for a different payment is a 409. Distinct
+    keys racing one payment resolve to exactly one reversal (unique index
+    on `payment_id`); the loser receives 409 already-reversed.
 34. **Cache scope, TTL, and why due is never cached:** only the two
     setup lists are cached (`branches:all`, `programs:all`, JSON DTOs),
     with TTL from `Cache:DefaultTtlMinutes` (default 5; invalid values
@@ -379,14 +380,14 @@ only in Development (§16).
     zone (Bangladesh has had no DST since 2009, so the fallback is exact
     for current dates); the server's local timezone is never consulted.
     Daily reports use the half-open UTC range [Dhaka midnight, next
-    Dhaka midnight) (§26). An explicitly supplied `receivedAtUtc` must
-    have a zero UTC offset (400 otherwise); the frontend converts its
-    `datetime-local` input (labelled Bangladesh time) to an ISO instant
-    with an explicit `+06:00` offset. **No future-date or clock-skew
-    policy is implemented**: the backend accepts any zero-offset instant
-    (past or future); the UI discourages future received times
-    client-side only. Backdating therefore relies on operator honesty
-    until/unless a policy is added.
+    Dhaka midnight) (§26). An explicitly supplied `receivedAt` (alias
+    `receivedAtUtc`) may carry any UTC offset and is converted to UTC;
+    the frontend converts its `datetime-local` input (labelled Bangladesh
+    time) to an ISO instant with an explicit `+06:00` offset. **A future
+    instant is rejected with 400** (field `receivedAt`), as the
+    assignment requires. Past (backdated) times are allowed, so
+    backdating still relies on operator honesty until an approval policy
+    is added.
 36. **Admission constraints, immutability, and payment branch source:**
     admission requires an existing branch/program, at least one course,
     positive course fees, a Bangladeshi mobile (`^01[3-9]\d{8}$`), and a
