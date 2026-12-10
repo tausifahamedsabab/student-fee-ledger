@@ -9,6 +9,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/programs")]
+[Route("programs")]
 public sealed class ProgramsController(IProgramService programs) : ControllerBase
 {
     [HttpPost]

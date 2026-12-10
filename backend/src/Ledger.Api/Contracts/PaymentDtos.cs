@@ -9,7 +9,7 @@ public sealed record CreatePaymentRequest(
     [Required] Guid BranchId,
     // Whole Taka (long), enforced > 0 and <= outstanding due by the service.
     long Amount,
-    [Required, MaxLength(100)] string IdempotencyKey,
+    [MaxLength(100)] string? IdempotencyKey = null,
     DateTimeOffset? ReceivedAtUtc = null);
 
 /// <summary>

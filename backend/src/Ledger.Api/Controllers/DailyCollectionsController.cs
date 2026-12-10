@@ -12,6 +12,7 @@ namespace Ledger.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/reports/daily-collection")]
+[Route("reports/daily-collection")]
 public sealed class DailyCollectionsController(IDailyCollectionService dailyCollection) : ControllerBase
 {
     [HttpGet]

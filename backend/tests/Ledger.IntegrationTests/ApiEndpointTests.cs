@@ -48,7 +48,7 @@ public class ApiEndpointTests
 
     private static string? GetConnectionStringOrNull()
     {
-        var connectionString = Environment.GetEnvironmentVariable("LEDGER_TEST_CONNECTION_STRING");
+        var connectionString = TestDb.ConnectionString;
         return string.IsNullOrWhiteSpace(connectionString) ? null : connectionString;
     }
 
@@ -688,15 +688,18 @@ public class ApiEndpointTests
         var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
         var payment = await PayAsync(client, branch.Id, admission.Student.Id, 1000L);
 
-        // Missing header and missing body key -> 400 with idempotencyKey error.
+        // Missing header and missing body key -> succeeds (server-generated
+        // key for this attempt; one-reversal rule still enforced).
         var missing = await PostReversalRawAsync(
             client, $"/api/payments/{payment.Id}/reversal", null, new { reason = "No key" });
-        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-        Assert.Contains("idempotencyKey", await missing.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, missing.StatusCode);
+
+        // A fresh payment for the validation checks below (the first is reversed).
+        var payment2 = await PayAsync(client, branch.Id, admission.Student.Id, 1000L);
 
         // Malformed header UUID -> 400 (header takes precedence over a valid body key).
         var malformed = await PostReversalRawAsync(
-            client, $"/api/payments/{payment.Id}/reversal", "not-a-uuid",
+            client, $"/api/payments/{payment2.Id}/reversal", "not-a-uuid",
             new { reason = "Bad key", idempotencyKey = Guid.NewGuid().ToString() });
         Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
 
@@ -707,7 +710,7 @@ public class ApiEndpointTests
 
         // Missing reason -> 400.
         var noReason = await PostReversalRawAsync(
-            client, $"/api/payments/{payment.Id}/reversal", Guid.NewGuid().ToString(), new { reason = "" });
+            client, $"/api/payments/{payment2.Id}/reversal", Guid.NewGuid().ToString(), new { reason = "" });
         Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
     }
 
@@ -1111,6 +1114,145 @@ public class ApiEndpointTests
         var afterReversal = await DetailsAsync();
         Assert.Equal(2500L, afterReversal.NetPaidAmount);
         Assert.Equal(7500L, afterReversal.DueAmount);
+    }
+    [Fact]
+    public async Task Routes_WithoutApiPrefix_WorkForRepresentativeEndpoints()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        // Branch listing without the /api prefix.
+        var branches = await client.GetFromJsonAsync<PagedResponse<BranchResponse>>(
+            "/branches?pageSize=100", JsonOptions);
+        Assert.Contains(branches!.Items, b => b.Id == branch.Id);
+
+        // Student details without the /api prefix.
+        var details = await client.GetFromJsonAsync<StudentDetailsResponse>(
+            $"/students/{student.Id}", JsonOptions);
+        Assert.Equal(student.Id, details!.Student.Id);
+
+        // Payment collection at the exact unprefixed path.
+        var payResponse = await client.PostAsJsonAsync(
+            "/payments",
+            new CreatePaymentRequest(student.Id, branch.Id, 1000L, Guid.NewGuid().ToString()),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, payResponse.StatusCode);
+        var payment = (await payResponse.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+
+        // Reversal at the exact unprefixed singular path (header key).
+        var reversalRequest = new HttpRequestMessage(HttpMethod.Post, $"/payments/{payment.Id}/reversal")
+        {
+            Content = JsonContent.Create(new { reason = "Assignment route check" }, options: JsonOptions),
+        };
+        reversalRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var reversalResponse = await client.SendAsync(reversalRequest);
+        Assert.Equal(HttpStatusCode.Created, reversalResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task IdempotencyOptional_PaymentWithoutKeySucceeds_KeyReplayStillWorks()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        async Task<HttpResponseMessage> PostPaymentAsync(string? headerKey, long amount)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/payments")
+            {
+                Content = JsonContent.Create(
+                    new { studentId = student.Id, branchId = branch.Id, amount },
+                    options: JsonOptions),
+            };
+            if (headerKey is not null)
+            {
+                request.Headers.Add("Idempotency-Key", headerKey);
+            }
+
+            return await client.SendAsync(request);
+        }
+
+        // 1) No header and no body key: normal creation, no replay protection.
+        var first = await PostPaymentAsync(null, 1000L);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var firstPayment = (await first.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+
+        var second = await PostPaymentAsync(null, 1000L);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var secondPayment = (await second.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+        Assert.NotEqual(firstPayment.ReceiptNo, secondPayment.ReceiptNo);
+
+        // 2) Same supplied key twice: one payment, replayed with 200.
+        var key = Guid.NewGuid().ToString();
+        var keyed = await PostPaymentAsync(key, 500L);
+        Assert.Equal(HttpStatusCode.Created, keyed.StatusCode);
+        var keyedPayment = (await keyed.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+
+        var replay = await PostPaymentAsync(key, 500L);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        var replayPayment = (await replay.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+        Assert.Equal(keyedPayment.Id, replayPayment.Id);
+        Assert.Equal(keyedPayment.ReceiptNo, replayPayment.ReceiptNo);
+
+        var all = await client.GetFromJsonAsync<List<PaymentResponse>>(
+            $"/api/payments?studentId={student.Id}", JsonOptions);
+        Assert.Equal(3, all!.Count);
+    }
+
+    [Fact]
+    public async Task ReversalWithoutKey_WorksOnce_RepeatIs422_KeyedReplayStillWorks()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        async Task<HttpResponseMessage> PostReversalAsync(Guid paymentId, string? headerKey)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/{paymentId}/reversal")
+            {
+                Content = JsonContent.Create(new { reason = "No key check" }, options: JsonOptions),
+            };
+            if (headerKey is not null)
+            {
+                request.Headers.Add("Idempotency-Key", headerKey);
+            }
+
+            return await client.SendAsync(request);
+        }
+
+        // 3) Reversal without any key works...
+        var payment1 = await PayAsync(client, branch.Id, student.Id, 1000L);
+        var noKey = await PostReversalAsync(payment1.Id, null);
+        Assert.Equal(HttpStatusCode.Created, noKey.StatusCode);
+
+        // 4) ...but a second keyless reversal cannot create another reversal.
+        var repeatNoKey = await PostReversalAsync(payment1.Id, null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, repeatNoKey.StatusCode);
+
+        // 5) Supplied-key replay still returns the original reversal.
+        var payment2 = await PayAsync(client, branch.Id, student.Id, 500L);
+        var key = Guid.NewGuid().ToString();
+        var keyed = await PostReversalAsync(payment2.Id, key);
+        Assert.Equal(HttpStatusCode.Created, keyed.StatusCode);
+        var keyedReversal = (await keyed.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
+
+        var replay = await PostReversalAsync(payment2.Id, key);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        var replayReversal = (await replay.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
+        Assert.Equal(keyedReversal.Id, replayReversal.Id);
     }
     [Fact]
     public async Task ConcurrentPayments_GetGaplessDistinctReceiptNumbers()

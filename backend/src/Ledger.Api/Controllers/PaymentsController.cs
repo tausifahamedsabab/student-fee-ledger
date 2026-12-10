@@ -6,6 +6,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/payments")]
+[Route("payments")]
 public sealed class PaymentsController(IPaymentService payments) : ControllerBase
 {
     /// <summary>
@@ -19,12 +20,36 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
         [FromBody] CreatePaymentRequest request,
         CancellationToken cancellationToken)
     {
+        var headerKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
+        var suppliedKey = !string.IsNullOrWhiteSpace(headerKey)
+            ? headerKey.Trim()
+            : request.IdempotencyKey?.Trim();
+        if (suppliedKey is { Length: > 100 })
+        {
+            return BadRequest(new ValidationProblemDetails(
+                new Dictionary<string, string[]>
+                {
+                    ["idempotencyKey"] = ["Idempotency-Key must be at most 100 characters."],
+                })
+            {
+                Title = "Validation failed",
+                Status = StatusCodes.Status400BadRequest,
+            });
+        }
+
+        // No key supplied either way: generate a fresh server-side key so
+        // this is a normal (non-replayable) payment creation. A supplied
+        // key (header preferred, body fallback) keeps replay semantics.
+        var idempotencyKey = !string.IsNullOrWhiteSpace(suppliedKey)
+            ? suppliedKey
+            : Guid.NewGuid().ToString();
+
         var result = await payments.RecordPaymentAsync(
             new RecordPaymentRequest(
                 request.StudentId,
                 request.BranchId,
                 request.Amount,
-                request.IdempotencyKey,
+                idempotencyKey,
                 request.ReceivedAtUtc),
             cancellationToken);
 
@@ -77,11 +102,20 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
         CancellationToken cancellationToken)
     {
         var headerKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
-        var idempotencyKey = !string.IsNullOrWhiteSpace(headerKey)
+        var suppliedKey = !string.IsNullOrWhiteSpace(headerKey)
             ? headerKey.Trim()
-            : request.IdempotencyKey?.Trim() ?? string.Empty;
+            : request.IdempotencyKey?.Trim();
 
-        if (!Guid.TryParse(idempotencyKey, out _))
+        string idempotencyKey;
+        if (string.IsNullOrWhiteSpace(suppliedKey))
+        {
+            // No key supplied: server-generated key for this attempt only.
+            // The one-reversal-per-payment rule still applies (unique index
+            // + post-lock checks); a repeat attempt gets a fresh key and is
+            // rejected as already-reversed rather than replayed.
+            idempotencyKey = Guid.NewGuid().ToString();
+        }
+        else if (!Guid.TryParse(suppliedKey, out _))
         {
             return BadRequest(new ValidationProblemDetails(
                 new Dictionary<string, string[]>
@@ -92,6 +126,10 @@ public sealed class PaymentsController(IPaymentService payments) : ControllerBas
                 Title = "Validation failed",
                 Status = StatusCodes.Status400BadRequest,
             });
+        }
+        else
+        {
+            idempotencyKey = suppliedKey;
         }
 
         var result = await payments.ReversePaymentAsync(

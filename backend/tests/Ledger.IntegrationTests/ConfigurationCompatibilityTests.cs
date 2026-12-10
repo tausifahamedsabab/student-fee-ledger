@@ -44,7 +44,7 @@ public class ConfigurationCompatibilityTests
     }
     private static string? GetPostgresConnectionStringOrNull()
     {
-        var connectionString = Environment.GetEnvironmentVariable("LEDGER_TEST_CONNECTION_STRING");
+        var connectionString = TestDb.ConnectionString;
         return string.IsNullOrWhiteSpace(connectionString) ? null : connectionString;
     }
 

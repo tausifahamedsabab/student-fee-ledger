@@ -27,7 +27,7 @@ public class RoadmapScenarioTests
 
     private static string? GetConnectionStringOrNull()
     {
-        var connectionString = Environment.GetEnvironmentVariable("LEDGER_TEST_CONNECTION_STRING");
+        var connectionString = TestDb.ConnectionString;
         return string.IsNullOrWhiteSpace(connectionString) ? null : connectionString;
     }
 

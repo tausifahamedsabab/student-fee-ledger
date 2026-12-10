@@ -7,6 +7,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/students")]
+[Route("students")]
 public sealed class StudentsController(IStudentService students, IAdmissionService admissions) : ControllerBase
 {
     /// <summary>

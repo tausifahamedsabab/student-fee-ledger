@@ -6,6 +6,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/admissions")]
+[Route("admissions")]
 public sealed class AdmissionsController(IAdmissionService admissions) : ControllerBase
 {
     /// <summary>Admits a student with snapshotted course fees/discounts/payables.</summary>

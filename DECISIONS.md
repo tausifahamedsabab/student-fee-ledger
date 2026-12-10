@@ -529,6 +529,23 @@ for current behavior:
     in appsettings. Forwarded headers are honored only when
     `Deployment:TrustedProxyIps` explicitly lists trusted proxy IPs
     (env `TRUSTED_PROXY_IPS`); otherwise they are ignored. Authentication
-    remains unimplemented (§10) and is still a hard blocker for public
+    remains unimplemented (§10) and is out of assignment scope for this assignment (see §10); for real multi-user production it would be added before public
     multi-user exposure; backup/restore procedures are documented in the
     README (pg_dump before deploy; never `down -v`).
+
+43. **Route aliases, optional idempotency keys, per-run test databases:**
+    every controller is reachable both under `/api/...` (frontend) and
+    without the prefix (assignment-specified paths such as
+    `POST /payments`) via a second `[Route]` attribute — one handler, no
+    duplicated logic. Payment collection treats the idempotency key as
+    optional: a supplied key (header preferred, body fallback, ≤100
+    chars) keeps exact replay/409 semantics; with no key the server
+    generates a fresh Guid per request (normal creation, never replayed).
+    Reversals likewise accept a missing key (server-generated per
+    attempt) while a supplied key must be a UUID (400 otherwise) and
+    keeps replay behavior; the one-reversal-per-payment guarantee is
+    unchanged (unique index + post-lock checks). Integration tests now
+    create a uniquely named disposable PostgreSQL database per test
+    process from `LEDGER_TEST_CONNECTION_STRING` (dropped at exit),
+    because a long-lived shared test database eventually exhausts the
+    3-digit branch-code space; test classes remain serialized.

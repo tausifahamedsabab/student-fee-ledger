@@ -9,6 +9,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/courses")]
+[Route("courses")]
 public sealed class CoursesController(ICourseService courses) : ControllerBase
 {
     [HttpPost]

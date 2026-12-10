@@ -37,18 +37,7 @@ cp .env.example .env       # development-only placeholder credentials; never com
 docker compose up -d --build
 ```
 
-The API container does **not** migrate by default (`DATABASE_AUTO_MIGRATE=false`), so on a fresh database apply migrations once (requires the .NET SDK; targets the Compose PostgreSQL published on `localhost:5432`):
-
-```bash
-# PowerShell — use your .env values
-$env:LEDGER_CONNECTION_STRING = "Host=localhost;Port=5432;Database=ledger;Username=ledger;Password=ledger"
-dotnet ef database update --project backend/src/Ledger.Infrastructure --startup-project backend/src/Ledger.Infrastructure
-```
-
-…or restart with migrations enabled: `DATABASE_AUTO_MIGRATE=true docker compose up -d api`.
-
-Then verify: `curl http://localhost:8080/health` → `Healthy`. Stop with `docker compose down` (keeps the `pgdata`/`redis-data` volumes). **Never** use `down -v` unless you intend to delete all local data.
-
+The development Compose stack runs EF migrations automatically at API startup (`DATABASE_AUTO_MIGRATE=true` by default), so a fresh clone works as-is; set it to `false` to manage migrations manually with `dotnet ef database update` (see `DECISIONS.md`).
 ### Option B — backend on the host
 
 ```bash
@@ -123,7 +112,7 @@ dotnet build backend/Ledger.sln
 dotnet test backend/tests/Ledger.UnitTests/Ledger.UnitTests.csproj
 ```
 
-Live integration tests need real PostgreSQL (and Redis for the cache suite). They are **environment-gated**: without the variables below they report as passed without touching a database — `dotnet test` alone does not run them against a database. There is no Testcontainers setup; CI provides service containers.
+Live integration tests need real PostgreSQL (and Redis for the cache suite). They are **environment-gated**: without the variables below they report as passed without touching a database — `dotnet test` alone does not run them against a database. There is no Testcontainers setup; CI provides service containers. The runner creates a **uniquely named disposable database per run** on that server (the `Database` value in the variable is only a name prefix and need not exist) and drops it at process exit, so stale test data never accumulates — in particular the 3-digit branch-code space cannot be exhausted by earlier runs.
 
 ```bash
 docker compose up -d postgres redis
@@ -151,7 +140,7 @@ cd frontend && npm run test:e2e  # Playwright starts the Vite dev server itself
 
 ## API overview
 
-Base prefix `/api`. Errors are RFC 7807 ProblemDetails: 400 validation, 404 not found, 409 conflict/duplicate, 422 business rule. Money fields are whole-Taka integers.
+Base prefix `/api` — every route is also available **without** the prefix (assignment-compatible aliases, e.g. `POST /payments`, `GET /students/{id}`, `POST /payments/{id}/reversal`; the frontend uses the `/api` forms). Errors are RFC 7807 ProblemDetails: 400 validation, 404 not found, 409 conflict/duplicate, 422 business rule. Money fields are whole-Taka integers.
 
 | Area | Endpoints |
 | --- | --- |
@@ -159,7 +148,7 @@ Base prefix `/api`. Errors are RFC 7807 ProblemDetails: 400 validation, 404 not 
 | Programs & courses | `POST /api/programs` (body includes `courses: [{name, fee}]`, created atomically) · `GET /api/programs?page=&pageSize=` (courses embedded) · `GET /api/programs/{id}` · `POST /api/courses` · `GET /api/courses?programId=&page=&pageSize=` · `GET /api/courses/{id}` · `PATCH /api/courses/{id}` (`{fee}`, current fee only) |
 | Admission | `POST /api/students` (canonical; response includes branch, program, snapshotted courses, `initialDueAmount`) · `POST /api/admissions` (retained alias, same service) |
 | Students | `GET /api/students?branchId=&programId=&search=&page=&pageSize=` (list projection incl. `totalPaid`/`due`; page params validated, not clamped) · `GET /api/students/{id}` (snapshots, balances, payment history) |
-| Payments | `POST /api/payments` (201 new / 200 idempotent replay; body `idempotencyKey` also sent as `Idempotency-Key` header) · `GET /api/payments?studentId=` (400 if missing) · `GET /api/payments/{id}` |
+| Payments | `POST /api/payments` (201 new / 200 idempotent replay; `Idempotency-Key` header or body `idempotencyKey` optional — when neither is supplied the server generates a one-off key and the payment is simply not replayable) · `GET /api/payments?studentId=` (400 if missing) · `GET /api/payments/{id}` |
 | Reversals | `POST /api/payments/{id}/reversal` (canonical; `Idempotency-Key` header UUID preferred, body field fallback) · `POST /api/payments/{id}/reversals` (retained alias) |
 | Daily collection | `GET /api/branches/{branchId}/collections?date=YYYY-MM-DD` (canonical) · `GET /api/reports/daily-collection?branchId=&date=` (retained alias, identical data). `date` is an Asia/Dhaka business day; the response carries gross `totalCollectedAmount`, `totalReversedAmount` (by `reversed_at`, original payment's branch), `netAmount`, `receiptCount`, plus `payments` and `reversals` lists (legacy `postedCount`/`reversedAmount` fields retained) |
 | Health | `GET /health` and `GET /health/ready` (PostgreSQL + Redis checks) · `GET /health/live` (process only) |
@@ -269,11 +258,11 @@ runs.
 
 ## Production deployment
 
-> **Hard blocker — authentication/authorization is NOT implemented.**
+> **Authentication is out of scope for this assignment and is not implemented.**
 > There are no user accounts, logins, roles, or per-operator audit identities
 > in this application. Anyone who can reach the API can create branches,
 > admit students, collect and reverse payments, and read student data.
-> **Do not expose this API to the public internet for multi-user use until
+> **For a real multi-user production deployment, add authentication/RBAC before public exposure. Until then, do not expose this API to the public internet for multi-user use.
 > authentication/RBAC is added.** The setup below suits a trusted network /
 > single-operator deployment behind your own proxy; the reverse-proxy and
 > secrets hardening here does not change that.
@@ -314,7 +303,7 @@ Fixed in `docker-compose.prod.yml`: `ASPNETCORE_ENVIRONMENT=Production`,
 a PostgreSQL advisory lock; existing data in the volume is preserved),
 `max_connections=200`, API pool `Maximum Pool Size=50`, named volumes
 `postgres-prod-data` / `redis-prod-data`. Swagger/OpenAPI are disabled in
-Production.
+Production. Note: `AllowedHosts` is `*` in the shipped appsettings — the reverse proxy must validate the `Host` header (or tighten `AllowedHosts` for your deployment).
 
 ### Deployment steps
 

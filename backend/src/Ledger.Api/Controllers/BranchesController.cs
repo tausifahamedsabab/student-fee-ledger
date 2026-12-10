@@ -10,6 +10,7 @@ namespace Ledger.Api.Controllers;
 
 [ApiController]
 [Route("api/branches")]
+[Route("branches")]
 public sealed class BranchesController(
     IBranchService branches,
     IDailyCollectionService dailyCollection,
