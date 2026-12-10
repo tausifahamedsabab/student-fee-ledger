@@ -7,6 +7,8 @@ using Ledger.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
+using Ledger.Application.Common.Exceptions;
+
 namespace Ledger.IntegrationTests;
 
 /// <summary>
@@ -253,9 +255,9 @@ public class ReceiptCounterIntegrationTests
                     new ReversePaymentRequest(paymentId, "Concurrent reversal", Guid.NewGuid().ToString()));
                 return true;
             }
-            catch (Exception ex) when (ex is DomainException or DbUpdateException)
+            catch (Exception ex) when (ex is DomainException or DbUpdateException or ConflictException)
             {
-                // Loser paths: domain guard (already reversed) or the unique
+                // Loser paths: already-reversed conflict/domain guard or the unique
                 // indexes on payment_reversals (PostgreSQL, 23505).
                 return false;
             }

@@ -51,6 +51,14 @@ public sealed class PaymentService : IPaymentService
         ArgumentNullException.ThrowIfNull(request);
         ValidateRecordRequest(request);
 
+        // Any offset is accepted and normalized to UTC; future instants are
+        // rejected before the transaction (field: receivedAt).
+        var receivedAtUtc = request.ReceivedAtUtc?.ToUniversalTime();
+        if (receivedAtUtc.HasValue && receivedAtUtc.Value > _clock.UtcNow)
+        {
+            throw ValidationException.Single("receivedAt", "ReceivedAt cannot be in the future.");
+        }
+
         try
         {
             return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
@@ -68,11 +76,9 @@ public sealed class PaymentService : IPaymentService
                 var student = await _students.LockByIdAsync(request.StudentId, ct)
                     ?? throw new NotFoundException("Student", request.StudentId);
 
-                if (student.BranchId != request.BranchId)
-                {
-                    throw new DomainException("The student does not belong to the specified branch.");
-                }
-
+                // The branch comes from the request (the cashier's branch):
+                // receipt allocation and prefix use request.BranchId even
+                // when the student belongs to another branch.
                 var branch = await _branches.GetByIdAsync(request.BranchId, ct)
                     ?? throw new NotFoundException("Branch", request.BranchId);
 
@@ -97,7 +103,7 @@ public sealed class PaymentService : IPaymentService
                     branch.Id,
                     receiptNo,
                     request.Amount,
-                    request.ReceivedAtUtc ?? now,
+                    receivedAtUtc ?? now,
                     request.IdempotencyKey,
                     now);
 
@@ -199,7 +205,7 @@ public sealed class PaymentService : IPaymentService
                         return await BuildReversalResultAsync(winner, isNew: false, student, request, ct);
                     }
 
-                    throw new BusinessRuleException("This payment has already been reversed.");
+                    throw new ConflictException("This payment has already been reversed.");
                 }
 
                 // Full reversal only; CreateForPayment also guards repeat reversal.
@@ -238,7 +244,7 @@ public sealed class PaymentService : IPaymentService
             var payment = await _payments.GetByIdAsync(request.PaymentId, cancellationToken);
             if (payment?.IsReversed == true)
             {
-                throw new BusinessRuleException("This payment has already been reversed.");
+                throw new ConflictException("This payment has already been reversed.");
             }
 
             throw;
@@ -297,10 +303,6 @@ public sealed class PaymentService : IPaymentService
             errors["idempotencyKey"] = ["IdempotencyKey is required."];
         }
 
-        if (request.ReceivedAtUtc.HasValue && request.ReceivedAtUtc.Value.Offset != TimeSpan.Zero)
-        {
-            errors["receivedAtUtc"] = ["ReceivedAtUtc must be in UTC (offset zero)."];
-        }
 
         if (errors.Count > 0)
         {

@@ -394,46 +394,19 @@ only in Development (§16).
     `student_courses` (name, fee, discount, payable) and the stored
     student totals are immutable after admission; `PATCH /courses/{id}`
     changes only the course's current fee for future admissions (§18).
-    The branch for a payment always comes from the request **and must
-    equal the student's branch** (`DomainException` → 422 otherwise),
-    and the receipt counter used is that (student's) branch's counter —
-    a payment can therefore never be recorded against, or numbered by,
-    another branch. Reversal attribution in daily reports likewise uses
-    the original payment's `branch_id` (§26). The seven-secenario live
-    concurrency suite (§27) proves these invariants under parallelism;
-    it is a correctness suite, not a benchmark — **no throughput or
-    latency capacity has been measured**, and the per-branch counter
-    serialization noted in §31 bounds peak allocation rate per branch.
-    Current production limitations are listed under “Production
-    Improvements” below; none of those items is implemented today.
-
-## Production Improvements (planned — not implemented)
-
-The following are **future proposals**, recorded so they are not mistaken
-for current behavior:
-
-- **Authentication and role-based authorization** (beginner/operator
-  roles, credential handling) — currently none (§10); required before
-  any public exposure.
-- **Audit logging** of operator actions (who collected/reversed what)
-  beyond the ledger rows themselves.
-- **Transactional outbox / event-driven integration** if downstream
-  systems (receipt printing, notifications, accounting exports) ever
-  need reliable side effects alongside payments.
-- **Read replicas or reporting optimization** — only if daily-report or
-  list queries measurably need it; current projections are single-query
-  (§21, §26).
-- **Monitoring and alerting** (metrics, tracing, uptime/readiness
-  alerting on `/health/ready`).
-- **Rate limiting** on write endpoints.
-- **Backup/restore strategy with restore drills** (scheduled dumps/WAL,
-  tested recovery) for the PostgreSQL volumes; none exists today.
-- **CORS/host hardening** (§13): fail fast in Production when no origin
-  is configured, and replace the permissive `AllowedHosts: *` default
-  with the deployed hostnames.
-- **Secret management** (platform secret store / rotation) instead of
-  environment files on a single host.
-
+    For payments, `branchId` in the request is the **cashier's branch**:
+    it must exist (404 otherwise), and both the receipt counter and the
+    receipt-number prefix come from it — the student may belong to a
+    different branch (the previous student-branch equality check was
+    removed; the frontend sends the currently selected branch). Daily
+    collection attribution follows `payments.branch_id`, i.e. the
+    cashier's branch (§26), while dues still follow the student (§37).
+    The seven-scenario live concurrency suite (§27) proves these
+    invariants under parallelism; it is a correctness suite, not a
+    benchmark — **no throughput or latency capacity has been measured
+    beyond the recorded single-host k6 baseline (§38, §44)**. Current
+    production limitations are listed under “Production Improvements”
+    below; none of those items is implemented today.
 37. **Branch due report aggregation:** `GET /api/branches/{id}/dues`
     aggregates in a single PostgreSQL query (raw SQL in
     `StudentRepository`, the same pattern as the receipt allocator): a
@@ -567,3 +540,18 @@ for current behavior:
     within run-to-run variance; **no improvement is claimed** — the
     tuning (§41) prevents connection exhaustion, it does not raise the
     counter-serialized ceiling.
+
+45. **Assignment-spec alignment (routes, keys, receivedAt, 409):**
+    controllers are reachable with and without the `/api` prefix (§43),
+    and payments can also be collected via
+    `POST /students/{studentId}/payments` (student id from the route,
+    cashier branch from the body) alongside `POST /payments`. Repeat
+    reversal of an already-reversed payment is now a **409 Conflict**
+    everywhere (service `ConflictException` on both paths; domain
+    `PaymentAlreadyReversedException` mapped to 409), superseding the
+    422 mentions in §11/§24/§33. Payment creation accepts `receivedAt`
+    (preferred) or its alias `receivedAtUtc` with **any UTC offset**,
+    converted to UTC; a future instant is rejected with 400 (field
+    `receivedAt`, server clock). Responses carry both `receivedAt` and
+    `receivedAtUtc` (same instant). The frontend sends the selected
+    branch from `BranchContext` as the cashier branch.

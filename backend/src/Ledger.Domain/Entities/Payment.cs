@@ -90,7 +90,7 @@ public class Payment : Entity
         ArgumentNullException.ThrowIfNull(reversal);
         if (Reversal is not null)
         {
-            throw new DomainException("This payment has already been reversed.");
+            throw new PaymentAlreadyReversedException("This payment has already been reversed.");
         }
 
         if (reversal.PaymentId != Id)

@@ -205,6 +205,8 @@ export interface Payment {
   receiptNo: string;
   amount: Taka;
   receivedAtUtc: string;
+  /** Same instant as receivedAtUtc (assignment name). */
+  receivedAt: string;
   createdAtUtc: string;
   idempotencyKey: string;
   isReversed: boolean;

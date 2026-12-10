@@ -63,6 +63,12 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 Title = "Business rule violated",
                 Detail = businessRule.Message,
             },
+            PaymentAlreadyReversedException alreadyReversed => new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Title = "Conflict",
+                Detail = alreadyReversed.Message,
+            },
             DomainException domain => new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,

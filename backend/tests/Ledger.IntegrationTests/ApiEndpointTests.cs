@@ -572,7 +572,7 @@ public class ApiEndpointTests
 
         var receivedAt = DateTimeOffset.UtcNow;
         var posted = await PayAsync(client, branch.Id, student.Id, 4000L, receivedAtUtc: receivedAt);
-        var toReverse = await PayAsync(client, branch.Id, student.Id, 3000L, receivedAtUtc: receivedAt.AddHours(1));
+        var toReverse = await PayAsync(client, branch.Id, student.Id, 3000L, receivedAtUtc: receivedAt.AddMinutes(-30));
         var reversalResponse = await PostReversalAsync(client, toReverse.Id);
         Assert.Equal(HttpStatusCode.Created, reversalResponse.StatusCode);
 
@@ -660,10 +660,10 @@ public class ApiEndpointTests
         var replayBody = (await replay.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
         Assert.Equal(reversal.Id, replayBody.Id);
 
-        // A different key on the already-reversed payment is a 422 business rule.
+        // A different key on the already-reversed payment is a 409 conflict.
         var second = await PostReversalRawAsync(
             client, $"/api/payments/{payment.Id}/reversal", Guid.NewGuid().ToString(), new { reason = "Again" });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, second.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
 
         // Original receipt number is preserved.
         var fetched = await client.GetFromJsonAsync<PaymentResponse>($"/api/payments/{payment.Id}", JsonOptions);
@@ -715,7 +715,7 @@ public class ApiEndpointTests
     }
 
     [Fact]
-    public async Task PaymentAndReversal_FullFlow_SecondReversalIs422_AndReplayIs200()
+    public async Task PaymentAndReversal_FullFlow_SecondReversalIs409_AndReplayIs200()
     {
         using var client = await CreateClientAsync();
         if (client is null) return;
@@ -740,9 +740,9 @@ public class ApiEndpointTests
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         var replayBody = (await replay.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
 
-        // A second reversal with a new key is a business-rule violation.
+        // A second reversal with a new key is a 409 conflict.
         var secondReversal = await PostReversalAsync(client, p1.Id);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, secondReversal.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, secondReversal.StatusCode);
 
         var fetched = await client.GetFromJsonAsync<PaymentResponse>($"/api/payments/{p1.Id}", JsonOptions);
         Assert.NotNull(fetched);
@@ -833,7 +833,7 @@ public class ApiEndpointTests
     }
 
     [Fact]
-    public async Task PaymentCollection_MissingStudent404_WrongBranch422()
+    public async Task PaymentCollection_MissingStudent404_WrongBranchSucceedsWithCashierBranch()
     {
         using var client = await CreateClientAsync();
         if (client is null) return;
@@ -847,10 +847,13 @@ public class ApiEndpointTests
         var missingStudent = await PostPaymentAsync(client, branch.Id, Guid.NewGuid(), 100L);
         Assert.Equal(HttpStatusCode.NotFound, missingStudent.StatusCode);
 
-        var wrongBranch = await PostPaymentAsync(client, otherBranch.Id, admission.Student.Id, 100L);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongBranch.StatusCode);
+        // Branch from the request (cashier's branch) is authoritative: the
+        // payment succeeds and the receipt prefix comes from that branch.
+        var cashierBranchPayment = await PostPaymentAsync(client, otherBranch.Id, admission.Student.Id, 100L);
+        Assert.Equal(HttpStatusCode.Created, cashierBranchPayment.StatusCode);
+        var payment = (await cashierBranchPayment.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+        Assert.StartsWith(otherBranch.Code, payment.ReceiptNo);
     }
-
     [Fact]
     public async Task Payment_ExceedingDue_Is422_AndAfterFullPaymentAnyPaymentIs422()
     {
@@ -884,48 +887,59 @@ public class ApiEndpointTests
         var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
         var studentId = admission.Student.Id;
 
-        var todayDhaka = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
-        var startUtc = DhakaDay.StartOfDayUtc(todayDhaka);
+        // Fixed past report date so no payment time is ever in the future
+        // (future receivedAt is rejected since the receivedAt spec change).
+        var realToday = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
+        var reportDate = realToday.AddDays(-1);
+        var startUtc = DhakaDay.StartOfDayUtc(reportDate);
 
         await PayAsync(client, branch.Id, studentId, 1000L, receivedAtUtc: startUtc); // exactly at Dhaka midnight: inside
         await PayAsync(client, branch.Id, studentId, 9999L, receivedAtUtc: startUtc.AddTicks(-1)); // previous Dhaka day: outside
         var toReverse = await PayAsync(client, branch.Id, studentId, 2000L, receivedAtUtc: startUtc.AddHours(2));
-        var reversal = await PostReversalAsync(client, toReverse.Id);
+        var reversal = await PostReversalAsync(client, toReverse.Id); // reversed_at = real now (realToday)
         Assert.Equal(HttpStatusCode.Created, reversal.StatusCode);
 
-        var dateText = todayDhaka.ToString("yyyy-MM-dd");
+        var dateText = reportDate.ToString("yyyy-MM-dd");
         var report = await client.GetFromJsonAsync<DailyCollectionResponse>(
             $"/api/reports/daily-collection?branchId={branch.Id}&date={dateText}", JsonOptions);
 
         Assert.NotNull(report);
-        Assert.Equal(todayDhaka.ToString("yyyy-MM-dd"), report!.Date.ToString("yyyy-MM-dd"));
+        Assert.Equal(reportDate.ToString("yyyy-MM-dd"), report!.Date.ToString("yyyy-MM-dd"));
         Assert.Equal(startUtc, report.FromUtcInclusive);
-        // Gross collected includes the same-day-reversed payment; net subtracts reversals made today.
+        // Gross collected includes the (later-reversed) payment; the reversal
+        // itself counts on realToday, not on the report date.
         Assert.Equal(3000L, report.TotalCollectedAmount);
         Assert.Equal(1, report.PostedCount);
         Assert.Equal(2, report.ReceiptCount);
-        Assert.Equal(1, report.ReversedCount);
-        Assert.Equal(2000L, report.ReversedAmount);
-        Assert.Equal(2000L, report.TotalReversedAmount);
-        Assert.Equal(1000L, report.NetAmount);
-        Assert.Equal(2, report.Payments.Count); // the in-day posted + the reversed one
-        var reversalItem = Assert.Single(report.Reversals);
+        Assert.Equal(0, report.ReversedCount);
+        Assert.Equal(0L, report.ReversedAmount);
+        Assert.Equal(0L, report.TotalReversedAmount);
+        Assert.Equal(3000L, report.NetAmount);
+        Assert.Equal(2, report.Payments.Count);
+        Assert.Empty(report.Reversals);
+
+        // Today's report carries the reversal (by reversed_at), net negative.
+        var todayReport = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/reports/daily-collection?branchId={branch.Id}&date={realToday:yyyy-MM-dd}", JsonOptions);
+        Assert.Equal(0L, todayReport!.TotalCollectedAmount);
+        Assert.Equal(2000L, todayReport.TotalReversedAmount);
+        Assert.Equal(-2000L, todayReport.NetAmount);
+        var reversalItem = Assert.Single(todayReport.Reversals);
         Assert.Equal(toReverse.Id, reversalItem.PaymentId);
         Assert.Equal(toReverse.ReceiptNo, reversalItem.ReceiptNo);
         Assert.Equal(2000L, reversalItem.Amount);
         Assert.Equal(studentId, reversalItem.StudentId);
         Assert.False(string.IsNullOrWhiteSpace(reversalItem.StudentName));
 
-        // Yesterday's report: the tick-before-midnight payment only, no reversals.
-        var yesterdayText = todayDhaka.AddDays(-1).ToString("yyyy-MM-dd");
-        var yesterday = await client.GetFromJsonAsync<DailyCollectionResponse>(
-            $"/api/reports/daily-collection?branchId={branch.Id}&date={yesterdayText}", JsonOptions);
-        Assert.Equal(9999L, yesterday!.TotalCollectedAmount);
-        Assert.Equal(9999L, yesterday.NetAmount);
-        Assert.Equal(0, yesterday.ReversedCount);
-        Assert.Empty(yesterday.Reversals);
+        // Day-before report: the tick-before-midnight payment only, no reversals.
+        var dayBeforeText = reportDate.AddDays(-1).ToString("yyyy-MM-dd");
+        var dayBefore = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/reports/daily-collection?branchId={branch.Id}&date={dayBeforeText}", JsonOptions);
+        Assert.Equal(9999L, dayBefore!.TotalCollectedAmount);
+        Assert.Equal(9999L, dayBefore.NetAmount);
+        Assert.Equal(0, dayBefore.ReversedCount);
+        Assert.Empty(dayBefore.Reversals);
     }
-
     [Fact]
     public async Task DailyCollection_CanonicalRoute_BoundariesAndReversalAttribution()
     {
@@ -939,65 +953,77 @@ public class ApiEndpointTests
         var admission = await AdmitAsync(client, branch.Id, program.Id, [course.Id]);
         var otherAdmission = await AdmitAsync(client, otherBranch.Id, program.Id, [course.Id]);
 
-        var todayDhaka = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
-        var startUtc = DhakaDay.StartOfDayUtc(todayDhaka);
-        var todayText = todayDhaka.ToString("yyyy-MM-dd");
+        // Fixed past report date (yesterday): all payment times are in the
+        // past (future receivedAt is rejected); the reversal below happens
+        // at real now, i.e. on realToday.
+        var realToday = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
+        var reportDate = realToday.AddDays(-1);
+        var startUtc = DhakaDay.StartOfDayUtc(reportDate);
+        var reportDateText = reportDate.ToString("yyyy-MM-dd");
 
-        // Received yesterday (Dhaka), reversed today -> today's reversals only.
-        var yesterdayPayment = await PayAsync(
+        // Received the day before the report date, reversed today -> counts
+        // only in today's (realToday) reversals.
+        var dayBeforePayment = await PayAsync(
             client, branch.Id, admission.Student.Id, 4000L, receivedAtUtc: startUtc.AddHours(-2));
-        var reversal = await PostReversalAsync(client, yesterdayPayment.Id);
+        var reversal = await PostReversalAsync(client, dayBeforePayment.Id);
         Assert.Equal(HttpStatusCode.Created, reversal.StatusCode);
 
-        // 23:30 Dhaka today (17:30 UTC) and just after Dhaka midnight: today.
+        // 23:30 Dhaka on the report date and just after its midnight: inside.
         await PayAsync(client, branch.Id, admission.Student.Id, 1000L, receivedAtUtc: startUtc.AddHours(23.5));
         await PayAsync(client, branch.Id, admission.Student.Id, 1000L, receivedAtUtc: startUtc);
-        // Just before Dhaka midnight: yesterday.
+        // Just before the report date's midnight: the day before.
         await PayAsync(client, branch.Id, admission.Student.Id, 7000L, receivedAtUtc: startUtc.AddTicks(-1));
-        // Other branch's payment today must not leak into this branch's report.
+        // Other branch's payment must not leak into this branch's report.
         await PayAsync(client, otherBranch.Id, otherAdmission.Student.Id, 555L, receivedAtUtc: startUtc.AddHours(1));
 
         var canonical = await client.GetFromJsonAsync<DailyCollectionResponse>(
-            $"/api/branches/{branch.Id}/collections?date={todayText}", JsonOptions);
+            $"/api/branches/{branch.Id}/collections?date={reportDateText}", JsonOptions);
         Assert.NotNull(canonical);
         Assert.Equal(2000L, canonical!.TotalCollectedAmount);
         Assert.Equal(2, canonical.ReceiptCount);
         Assert.Equal(2, canonical.PostedCount);
-        Assert.Equal(4000L, canonical.TotalReversedAmount);
-        Assert.Equal(1, canonical.ReversedCount);
-        Assert.Equal(-2000L, canonical.NetAmount);
-        var reversalItem = Assert.Single(canonical.Reversals);
-        Assert.Equal(yesterdayPayment.Id, reversalItem.PaymentId);
-        Assert.Equal(yesterdayPayment.ReceiptNo, reversalItem.ReceiptNo);
-        Assert.Equal(4000L, reversalItem.Amount);
-        Assert.Equal(admission.Student.Id, reversalItem.StudentId);
-        Assert.Equal(admission.Student.Name, reversalItem.StudentName);
-        Assert.Equal("Correction", reversalItem.Reason);
+        Assert.Equal(0L, canonical.TotalReversedAmount);
+        Assert.Equal(0, canonical.ReversedCount);
+        Assert.Equal(2000L, canonical.NetAmount);
+        Assert.Empty(canonical.Reversals);
 
         // Legacy alias returns equivalent data.
         var legacy = await client.GetFromJsonAsync<DailyCollectionResponse>(
-            $"/api/reports/daily-collection?branchId={branch.Id}&date={todayText}", JsonOptions);
+            $"/api/reports/daily-collection?branchId={branch.Id}&date={reportDateText}", JsonOptions);
         Assert.Equal(canonical.TotalCollectedAmount, legacy!.TotalCollectedAmount);
         Assert.Equal(canonical.NetAmount, legacy.NetAmount);
         Assert.Equal(canonical.ReceiptCount, legacy.ReceiptCount);
         Assert.Equal(canonical.Reversals.Count, legacy.Reversals.Count);
 
-        // Yesterday: both yesterday-received payments, no reversals.
-        var yesterdayText = todayDhaka.AddDays(-1).ToString("yyyy-MM-dd");
-        var yesterday = await client.GetFromJsonAsync<DailyCollectionResponse>(
-            $"/api/branches/{branch.Id}/collections?date={yesterdayText}", JsonOptions);
-        Assert.Equal(11000L, yesterday!.TotalCollectedAmount);
-        Assert.Equal(2, yesterday.ReceiptCount);
-        Assert.Empty(yesterday.Reversals);
-        Assert.Equal(11000L, yesterday.NetAmount);
+        // Today (real clock): the reversal lands here, and only here.
+        var todayReport = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/branches/{branch.Id}/collections?date={realToday:yyyy-MM-dd}", JsonOptions);
+        Assert.Equal(4000L, todayReport!.TotalReversedAmount);
+        Assert.Equal(1, todayReport.ReversedCount);
+        Assert.Equal(-4000L, todayReport.NetAmount);
+        var reversalItem = Assert.Single(todayReport.Reversals);
+        Assert.Equal(dayBeforePayment.Id, reversalItem.PaymentId);
+        Assert.Equal(dayBeforePayment.ReceiptNo, reversalItem.ReceiptNo);
+        Assert.Equal(4000L, reversalItem.Amount);
+        Assert.Equal(admission.Student.Id, reversalItem.StudentId);
+        Assert.Equal(admission.Student.Name, reversalItem.StudentName);
+        Assert.Equal("Correction", reversalItem.Reason);
+
+        // Day before report date: both payments received then, no reversals.
+        var dayBeforeText = reportDate.AddDays(-1).ToString("yyyy-MM-dd");
+        var dayBefore = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/branches/{branch.Id}/collections?date={dayBeforeText}", JsonOptions);
+        Assert.Equal(11000L, dayBefore!.TotalCollectedAmount);
+        Assert.Equal(2, dayBefore.ReceiptCount);
+        Assert.Empty(dayBefore.Reversals);
+        Assert.Equal(11000L, dayBefore.NetAmount);
 
         // Invalid date -> 400 on the canonical route; unknown branch -> 404.
         var badDate = await client.GetAsync($"/api/branches/{branch.Id}/collections?date=09-12-2026");
         Assert.Equal(HttpStatusCode.BadRequest, badDate.StatusCode);
-        var unknownBranch = await client.GetAsync($"/api/branches/{Guid.NewGuid()}/collections?date={todayText}");
+        var unknownBranch = await client.GetAsync($"/api/branches/{Guid.NewGuid()}/collections?date={reportDateText}");
         Assert.Equal(HttpStatusCode.NotFound, unknownBranch.StatusCode);
     }
-
     [Fact]
     public async Task BranchDues_AggregatesByProgram_ExcludesOtherBranch_AndHonorsReversals()
     {
@@ -1209,7 +1235,7 @@ public class ApiEndpointTests
     }
 
     [Fact]
-    public async Task ReversalWithoutKey_WorksOnce_RepeatIs422_KeyedReplayStillWorks()
+    public async Task ReversalWithoutKey_WorksOnce_RepeatIs409_KeyedReplayStillWorks()
     {
         using var client = await CreateClientAsync();
         if (client is null) return;
@@ -1240,7 +1266,7 @@ public class ApiEndpointTests
 
         // 4) ...but a second keyless reversal cannot create another reversal.
         var repeatNoKey = await PostReversalAsync(payment1.Id, null);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, repeatNoKey.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, repeatNoKey.StatusCode);
 
         // 5) Supplied-key replay still returns the original reversal.
         var payment2 = await PayAsync(client, branch.Id, student.Id, 500L);
@@ -1253,6 +1279,120 @@ public class ApiEndpointTests
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         var replayReversal = (await replay.Content.ReadFromJsonAsync<PaymentReversalResponse>(JsonOptions))!;
         Assert.Equal(keyedReversal.Id, replayReversal.Id);
+    }
+    [Fact]
+    public async Task ReceivedAt_FutureRejected400_WithFieldError()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        var future = await client.PostAsJsonAsync(
+            "/api/payments",
+            new
+            {
+                studentId = student.Id,
+                branchId = branch.Id,
+                amount = 1000L,
+                receivedAt = "2099-01-01T10:00:00+06:00",
+            },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, future.StatusCode);
+        Assert.Contains("receivedAt", await future.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ReceivedAt_WithPlus06Offset_AcceptedAndReturnedAsUtcInstant()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        var response = await client.PostAsJsonAsync(
+            "/api/payments",
+            new
+            {
+                studentId = student.Id,
+                branchId = branch.Id,
+                amount = 1000L,
+                receivedAt = "2026-12-09T15:45:00+06:00",
+            },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var payment = (await response.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+        var expectedUtc = new DateTimeOffset(2026, 12, 9, 9, 45, 0, TimeSpan.Zero);
+        Assert.Equal(expectedUtc, payment.ReceivedAtUtc);
+        Assert.Equal(expectedUtc, payment.ReceivedAt);
+    }
+
+    [Fact]
+    public async Task ReceivedAt_Backdated_CountsOnCorrectDhakaDay()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        var dhakaToday = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
+        var receivedAtDhaka = new DateTimeOffset(
+            dhakaToday.ToDateTime(new TimeOnly(0, 30)), TimeSpan.FromHours(6));
+
+        var response = await client.PostAsJsonAsync(
+            "/api/payments",
+            new
+            {
+                studentId = student.Id,
+                branchId = branch.Id,
+                amount = 1000L,
+                receivedAt = receivedAtDhaka,
+            },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var payment = (await response.Content.ReadFromJsonAsync<PaymentResponse>(JsonOptions))!;
+
+        var todayReport = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/branches/{branch.Id}/collections?date={dhakaToday:yyyy-MM-dd}", JsonOptions);
+        Assert.Contains(payment.ReceiptNo, todayReport!.Payments.Select(p => p.ReceiptNo));
+
+        var yesterday = dhakaToday.AddDays(-1);
+        var yesterdayReport = await client.GetFromJsonAsync<DailyCollectionResponse>(
+            $"/api/branches/{branch.Id}/collections?date={yesterday:yyyy-MM-dd}", JsonOptions);
+        Assert.DoesNotContain(payment.ReceiptNo, yesterdayReport!.Payments.Select(p => p.ReceiptNo));
+    }
+
+    [Fact]
+    public async Task StudentsNestedPaymentsRoute_BothPrefixesWork()
+    {
+        using var client = await CreateClientAsync();
+        if (client is null) return;
+
+        var branch = await CreateBranchAsync(client);
+        var program = await CreateProgramAsync(client);
+        var course = await CreateCourseAsync(client, program.Id, 10000L);
+        var student = (await AdmitAsync(client, branch.Id, program.Id, [course.Id])).Student;
+
+        var unprefixed = await client.PostAsJsonAsync(
+            $"/students/{student.Id}/payments",
+            new CreatePaymentRequest(student.Id, branch.Id, 1000L, Guid.NewGuid().ToString()),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, unprefixed.StatusCode);
+
+        var prefixed = await client.PostAsJsonAsync(
+            $"/api/students/{student.Id}/payments",
+            new CreatePaymentRequest(student.Id, branch.Id, 1000L, Guid.NewGuid().ToString()),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, prefixed.StatusCode);
     }
     [Fact]
     public async Task ConcurrentPayments_GetGaplessDistinctReceiptNumbers()

@@ -10,7 +10,8 @@ public sealed record CreatePaymentRequest(
     // Whole Taka (long), enforced > 0 and <= outstanding due by the service.
     long Amount,
     [MaxLength(100)] string? IdempotencyKey = null,
-    DateTimeOffset? ReceivedAtUtc = null);
+    DateTimeOffset? ReceivedAtUtc = null,
+    DateTimeOffset? ReceivedAt = null);
 
 /// <summary>
 /// Reversal body. The idempotency key is normally sent as the
@@ -34,7 +35,8 @@ public sealed record PaymentReversalResponse(
     string IdempotencyKey,
     Guid StudentId = default,
     long? TotalPaid = null,
-    long? Due = null)
+    long? Due = null,
+    DateTimeOffset ReceivedAt = default)
 {
     public static PaymentReversalResponse From(PaymentReversal reversal)
         => new(
@@ -82,7 +84,8 @@ public sealed record PaymentResponse(
     PaymentStudentResponse? Student = null,
     PaymentBranchResponse? Branch = null,
     long? TotalPaid = null,
-    long? Due = null)
+    long? Due = null,
+    DateTimeOffset ReceivedAt = default)
 {
     public static PaymentResponse From(Payment payment)
         => new(
@@ -95,7 +98,8 @@ public sealed record PaymentResponse(
             payment.CreatedAtUtc,
             payment.IdempotencyKey,
             payment.IsReversed,
-            payment.Reversal is null ? null : PaymentReversalResponse.From(payment.Reversal));
+            payment.Reversal is null ? null : PaymentReversalResponse.From(payment.Reversal),
+            ReceivedAt: payment.ReceivedAtUtc);
 
     public static PaymentResponse From(RecordPaymentResult result)
     {

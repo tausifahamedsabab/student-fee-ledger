@@ -274,12 +274,15 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task RecordPayment_BranchMismatch_DoesNotAllocate()
+    public async Task RecordPayment_UnknownBranch_ThrowsNotFoundWithoutAllocating()
     {
         var fixture = new Fixture();
         var student = fixture.AddStudent();
 
-        await Assert.ThrowsAsync<DomainException>(() => fixture.Service.RecordPaymentAsync(
+        // The cashier's branch (request.BranchId) must exist; allocation uses
+        // it even when the student belongs to another branch (covered by the
+        // integration cashier-branch test).
+        await Assert.ThrowsAsync<NotFoundException>(() => fixture.Service.RecordPaymentAsync(
             new RecordPaymentRequest(student.Id, Guid.NewGuid(), 100L, Guid.NewGuid().ToString())));
 
         Assert.Equal(0, fixture.Allocator.CallCount);
@@ -374,7 +377,7 @@ public class PaymentServiceTests
 
         await fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "First reversal", Guid.NewGuid().ToString()));
-        await Assert.ThrowsAsync<Ledger.Domain.Common.BusinessRuleException>(() => fixture.Service.ReversePaymentAsync(
+        await Assert.ThrowsAsync<ConflictException>(() => fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "Second reversal attempt", Guid.NewGuid().ToString())));
 
         Assert.Single(fixture.Payments.Reversals);
@@ -428,7 +431,7 @@ public class PaymentServiceTests
         fixture.Payments.Reversals.Add(winner);
         fixture.Payments.HideReversalOnFirstLookup = true;
 
-        await Assert.ThrowsAsync<Ledger.Domain.Common.BusinessRuleException>(() => fixture.Service.ReversePaymentAsync(
+        await Assert.ThrowsAsync<ConflictException>(() => fixture.Service.ReversePaymentAsync(
             new ReversePaymentRequest(payment.Id, "Loser reversal", Guid.NewGuid().ToString())));
 
         Assert.Single(fixture.Payments.Reversals);

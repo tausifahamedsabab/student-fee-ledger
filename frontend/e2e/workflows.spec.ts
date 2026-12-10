@@ -279,9 +279,9 @@ test.describe.serial('Student Fee Ledger critical workflows', () => {
     const second = await page.request.post(`${API_BASE}/payments/${paymentId}/reversals`, {
       data: { reason: 'Second attempt', idempotencyKey: crypto.randomUUID() },
     });
-    expect(second.status()).toBe(422);
+    expect(second.status()).toBe(409);
     const problem = (await second.json()) as { title?: string; status?: number };
-    expect(problem.status).toBe(422);
+    expect(problem.status).toBe(409);
   });
 
   test('daily collection shows Dhaka-day totals and receipt', async ({ page }) => {

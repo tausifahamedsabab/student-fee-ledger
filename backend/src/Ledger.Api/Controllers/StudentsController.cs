@@ -1,5 +1,7 @@
+using Ledger.Api.Common;
 using Ledger.Api.Contracts;
 using Ledger.Application.Admissions;
+using Ledger.Application.Payments;
 using Ledger.Application.Students;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,7 +10,7 @@ namespace Ledger.Api.Controllers;
 [ApiController]
 [Route("api/students")]
 [Route("students")]
-public sealed class StudentsController(IStudentService students, IAdmissionService admissions) : ControllerBase
+public sealed class StudentsController(IStudentService students, IAdmissionService admissions, IPaymentService payments) : ControllerBase
 {
     /// <summary>
     /// Admits a new student (same use case as POST /api/admissions): the
@@ -35,6 +37,35 @@ public sealed class StudentsController(IStudentService students, IAdmissionServi
             AdmissionResponse.From(result));
     }
 
+    /// <summary>
+    /// Collects a payment for a student (student id from the route; the
+    /// cashier's branch comes from the body). Same use case and response
+    /// as POST /payments, which remains an alias.
+    /// </summary>
+    [HttpPost("{studentId:guid}/payments")]
+    public async Task<ActionResult<PaymentResponse>> CreatePayment(
+        Guid studentId,
+        [FromBody] CreatePaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!PaymentKeyResolver.TryResolvePaymentKey(Request, request.IdempotencyKey, out var idempotencyKey, out var problem))
+        {
+            return BadRequest(problem);
+        }
+
+        var result = await payments.RecordPaymentAsync(
+            new RecordPaymentRequest(
+                studentId,
+                request.BranchId,
+                request.Amount,
+                idempotencyKey,
+                request.ReceivedAt ?? request.ReceivedAtUtc),
+            cancellationToken);
+
+        return result.IsNew
+            ? Created($"/api/payments/{result.Payment.Id}", PaymentResponse.From(result))
+            : Ok(PaymentResponse.From(result));
+    }
     [HttpGet]
     public async Task<ActionResult<PagedResponse<StudentListItemResponse>>> List(
         [FromQuery] Guid? branchId = null,

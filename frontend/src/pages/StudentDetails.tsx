@@ -34,7 +34,7 @@ function newIdempotencyKey(): string {
 
 export function StudentDetails() {
   const { id } = useParams<{ id: string }>();
-  const { branches } = useBranch();
+  const { branches, selectedBranchId } = useBranch();
   const toast = useToast();
 
   const fetchDetails = useCallback(async () => getStudentDetails(id ?? ''), [id]);
@@ -121,7 +121,7 @@ export function StudentDetails() {
     try {
       const payment = await createPayment({
         studentId: details.student.id,
-        branchId: details.student.branchId,
+        branchId: selectedBranchId ?? details.student.branchId,
         amount,
         idempotencyKey: collectKey,
         ...(receivedAtUtc ? { receivedAtUtc } : {}),

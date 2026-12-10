@@ -117,7 +117,7 @@ public class PaymentTests
         var payment = CreatePayment();
         PaymentReversal.CreateForPayment(payment, "First", Guid.NewGuid().ToString(), Now);
 
-        Assert.Throws<DomainException>(
+        Assert.Throws<PaymentAlreadyReversedException>(
             () => PaymentReversal.CreateForPayment(payment, "Second", Guid.NewGuid().ToString(), Now.AddHours(1)));
     }
 
