@@ -1,8 +1,10 @@
+using System.Net;
 using System.Text.Json.Serialization;
 using Ledger.Api.Common;
 using Ledger.Infrastructure;
 using Ledger.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -42,6 +44,19 @@ var corsOrigins = corsOriginsFromKey.Length > 0
             .GetSection("Cors:AllowedOrigins")
             .Get<string[]>()
             ?? ["http://localhost:5173", "http://localhost:4173"];
+
+// Production must never silently fall back to the development localhost
+// CORS defaults shipped in appsettings.json: an explicit origin from
+// Cors__AllowedOrigins or CORS_ALLOWED_ORIGINS is required.
+if (builder.Environment.IsProduction()
+    && corsOriginsFromKey.Length == 0
+    && corsOriginsFromEnv.Length == 0)
+{
+    throw new InvalidOperationException(
+        "Production CORS origins are not configured. Set CORS_ALLOWED_ORIGINS (or Cors__AllowedOrigins) " +
+        "to the deployed frontend origin(s); refusing to fall back to development localhost defaults.");
+}
+
 builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy => policy
         .WithOrigins(corsOrigins)
@@ -55,7 +70,37 @@ builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("database", failureStatus: HealthStatus.Unhealthy, tags: ["ready"])
     .AddCheck<RedisHealthCheck>("redis", failureStatus: HealthStatus.Unhealthy, tags: ["ready"]);
 
+// Optional forwarded-headers support for a TLS-terminating reverse
+// proxy. Disabled unless Deployment:TrustedProxyIps lists the proxy IPs
+// explicitly (comma-separated, env: Deployment__TrustedProxyIps) —
+// X-Forwarded-* headers from untrusted sources are never honored.
+var trustedProxyIps = SplitOrigins(builder.Configuration["Deployment:TrustedProxyIps"]);
+var trustForwardedHeaders = trustedProxyIps.Length > 0;
+if (trustForwardedHeaders)
+{
+    var proxies = trustedProxyIps
+        .Select(value => IPAddress.TryParse(value, out var ip)
+            ? ip
+            : throw new InvalidOperationException($"Deployment:TrustedProxyIps entry '{value}' is not a valid IP address."))
+        .ToList();
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var proxy in proxies)
+        {
+            options.KnownProxies.Add(proxy);
+        }
+    });
+}
+
 var app = builder.Build();
+
+if (trustForwardedHeaders)
+{
+    app.UseForwardedHeaders();
+}
 
 app.UseExceptionHandler();
 

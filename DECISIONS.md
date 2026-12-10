@@ -519,3 +519,16 @@ for current behavior:
     Npgsql pool per connection string and run serialized
     (`DisableTestParallelization`), so their default-sized pool stays
     well below the raised server limit. No application code changed.
+
+42. **Production deployment hardening:** the production Compose file binds
+    the API port to `127.0.0.1` (same-host TLS-terminating reverse proxy
+    assumed; PostgreSQL/Redis remain internal-only), and the API now
+    fails fast at startup in Production when no CORS origin is configured
+    via environment (`Cors__AllowedOrigins`/`CORS_ALLOWED_ORIGINS`)
+    instead of silently using the development localhost defaults shipped
+    in appsettings. Forwarded headers are honored only when
+    `Deployment:TrustedProxyIps` explicitly lists trusted proxy IPs
+    (env `TRUSTED_PROXY_IPS`); otherwise they are ignored. Authentication
+    remains unimplemented (§10) and is still a hard blocker for public
+    multi-user exposure; backup/restore procedures are documented in the
+    README (pg_dump before deploy; never `down -v`).

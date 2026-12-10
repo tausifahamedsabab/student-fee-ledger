@@ -31,6 +31,17 @@ public class ConfigurationCompatibilityTests
         }
     }
 
+    private sealed class ProductionFactory(string? postgresConnectionString) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Production");
+            if (postgresConnectionString is not null)
+            {
+                builder.UseSetting("ConnectionStrings:Postgres", postgresConnectionString);
+            }
+        }
+    }
     private static string? GetPostgresConnectionStringOrNull()
     {
         var connectionString = Environment.GetEnvironmentVariable("LEDGER_TEST_CONNECTION_STRING");
@@ -133,5 +144,55 @@ public class ConfigurationCompatibilityTests
             var ready = await client.GetAsync("/health/ready");
             Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         });
+    }
+    private static async Task WithCorsEnvRemovedAsync(Func<Task> action)
+    {
+        var previousCors = Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS");
+        var previousCorsKey = Environment.GetEnvironmentVariable("Cors__AllowedOrigins");
+        Environment.SetEnvironmentVariable("CORS_ALLOWED_ORIGINS", null);
+        Environment.SetEnvironmentVariable("Cors__AllowedOrigins", null);
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CORS_ALLOWED_ORIGINS", previousCors);
+            Environment.SetEnvironmentVariable("Cors__AllowedOrigins", previousCorsKey);
+        }
+    }
+
+    [Fact]
+    public async Task Production_WithoutCorsEnv_FailsFastInsteadOfLocalhostFallback()
+    {
+        await WithCorsEnvRemovedAsync(async () =>
+        {
+            await Task.Yield();
+            using var factory = new ProductionFactory(GetPostgresConnectionStringOrNull());
+            var ex = Record.Exception(() =>
+            {
+                using var client = factory.CreateClient();
+            });
+            Assert.NotNull(ex);
+            Assert.Contains("CORS_ALLOWED_ORIGINS", ex!.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task Production_WithCorsEnv_StartsAndServesLiveness()
+    {
+        var previousCors = Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS");
+        Environment.SetEnvironmentVariable("CORS_ALLOWED_ORIGINS", "https://example.vercel.app");
+        try
+        {
+            using var factory = new ProductionFactory(GetPostgresConnectionStringOrNull());
+            using var client = factory.CreateClient();
+            var live = await client.GetAsync("/health/live");
+            Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CORS_ALLOWED_ORIGINS", previousCors);
+        }
     }
 }

@@ -267,13 +267,145 @@ note from the same run: afterwards PostgreSQL reported “too many clients”
 container was restarted to release its pool — raise both limits before larger
 runs.
 
-## Docker & deployment notes
+## Production deployment
 
-- **Development** (`docker-compose.yml`): PostgreSQL 16 (`pgdata` volume), Redis 7 with AOF (`redis-data`), API built from the repository root context via `backend/Ledger.Api/Dockerfile` (multi-stage .NET 10, non-root `app` user, exposes 8080). The API waits for healthy PostgreSQL/Redis, connects using Compose service names (not `localhost`), and publishes the PostgreSQL, Redis, and API ports on `127.0.0.1` only. PostgreSQL runs with `max_connections=200` and the API pool is capped at `Maximum Pool Size=50` (see DECISIONS §41 for the sizing rule). Migrations are off by default.
-- **Production** (`docker-compose.prod.yml`): self-contained PostgreSQL 17 + Redis + API; all secrets and `CORS_ALLOWED_ORIGINS` are **required** environment variables (Compose fails fast when unset); only the API port is published (put TLS in front of it); `Database__AutoMigrate=true`. Managed-service alternative: run the same Dockerfile on any Docker host with `ConnectionStrings__Postgres` / `Redis__ConnectionString` pointing at managed instances.
-- **Authentication/authorization is not implemented.** Do not expose this API beyond a trusted network until it is added; requiring secrets in Compose is not a security boundary. See “Production Improvements” in `DECISIONS.md`.
-- Frontend deployment (e.g. Vercel, root directory `frontend/`, see `frontend/vercel.json`): set `VITE_API_BASE_URL` to the deployed API origin at build time and allow the frontend origin in the backend’s CORS configuration.
+> **Hard blocker — authentication/authorization is NOT implemented.**
+> There are no user accounts, logins, roles, or per-operator audit identities
+> in this application. Anyone who can reach the API can create branches,
+> admit students, collect and reverse payments, and read student data.
+> **Do not expose this API to the public internet for multi-user use until
+> authentication/RBAC is added.** The setup below suits a trusted network /
+> single-operator deployment behind your own proxy; the reverse-proxy and
+> secrets hardening here does not change that.
 
+### Server requirements
+
+- A Linux host (or VM) with Docker Engine + Compose v2, enough capacity for
+  the PostgreSQL/Redis/API containers, and outbound access for image pulls.
+- A DNS name (e.g. `api.your-domain.example`) resolving to the host, with
+  ports **80 and 443** reachable for the reverse proxy’s TLS certificates.
+  PostgreSQL (5432) and Redis (6379) must **never** be reachable from outside
+  the host — in `docker-compose.prod.yml` they publish no host ports at all,
+  and the API port is bound to `127.0.0.1` for the same-host proxy.
+- A same-host reverse proxy terminating HTTPS: **Caddy** (automatic HTTPS) or
+  **nginx + certbot**. This task does not configure your server for you; the
+  examples below assume Caddy on the same host.
+
+### Required environment variables (production)
+
+Copy the template on the server and fill it in (never commit the filled file):
+
+```bash
+cp .env.production.example .env.production
+# generate secrets, e.g.:  openssl rand -hex 24
+```
+
+| Variable | Required | Secret | Purpose |
+| --- | --- | --- | --- |
+| `POSTGRES_PASSWORD` | Yes (Compose fails fast otherwise) | **Yes** | PostgreSQL password |
+| `REDIS_PASSWORD` | Yes | **Yes** | Redis password |
+| `CORS_ALLOWED_ORIGINS` | Yes — the API refuses to start in Production without it | No | Exact frontend origin(s), comma-separated, no trailing slash |
+| `POSTGRES_DB` / `POSTGRES_USER` | Yes | No | Database name / user |
+| `API_PORT` | No (default `8080`, loopback-bound) | No | Host port the reverse proxy forwards to |
+| `TRUSTED_PROXY_IPS` | Recommended | No | Proxy IP(s) whose `X-Forwarded-*` headers are trusted (`127.0.0.1` for same-host) |
+
+Fixed in `docker-compose.prod.yml`: `ASPNETCORE_ENVIRONMENT=Production`,
+`Database__AutoMigrate=true` (EF migrations run at API startup, serialized by
+a PostgreSQL advisory lock; existing data in the volume is preserved),
+`max_connections=200`, API pool `Maximum Pool Size=50`, named volumes
+`postgres-prod-data` / `redis-prod-data`. Swagger/OpenAPI are disabled in
+Production.
+
+### Deployment steps
+
+```bash
+# 1) On the server: clone at the intended commit and enter the repo
+git clone https://github.com/tausifahamedsabab/student-fee-ledger.git
+cd student-fee-ledger
+git checkout <release-commit-or-tag>
+
+# 2) Create .env.production from the template and fill in real secrets,
+#    your frontend origin, and TRUSTED_PROXY_IPS (see table above).
+
+# 3) BACK UP FIRST if a production database already exists (see Backup below).
+
+# 4) Build and start (migrations run automatically on first start):
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+
+# 5) Verify (from the server, then via the public HTTPS name):
+curl -fsS http://127.0.0.1:${API_PORT:-8080}/health
+curl -fsS https://api.your-domain.example/health/ready
+curl -s -o /dev/null -w '%{http_code}\n' https://api.your-domain.example/swagger/index.html   # expect 404
+# CORS: allowed origin gets Access-Control-Allow-Origin, others do not:
+curl -s -i -X OPTIONS -H 'Origin: https://your-frontend-domain.example' \
+  -H 'Access-Control-Request-Method: GET' https://api.your-domain.example/api/branches | grep -i access-control-allow-origin
+# Data services must be unreachable from outside the host, e.g.:
+ss -ltnp | grep -E ':(5432|6379)'   # expect: nothing listening
+```
+
+Reverse proxy examples (same host):
+
+```text
+# Caddy (/etc/caddy/Caddyfile) — automatic HTTPS:
+api.your-domain.example {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+```nginx
+# nginx (with certbot-managed certificates for api.your-domain.example):
+server {
+    listen 443 ssl;
+    server_name api.your-domain.example;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Frontend: deploy `frontend/` to any static host (Vercel config is included:
+root directory `frontend/`, `npm run build`, SPA rewrite). Set
+`VITE_API_BASE_URL=https://api.your-domain.example` at **build time** and set
+the backend’s `CORS_ALLOWED_ORIGINS` to that frontend’s exact origin.
+
+Updating: take a backup (below), `git pull` (or checkout the new release),
+re-run step 4, verify health. Rolling back application code is
+`git checkout <previous-release>` + step 4; database rollback requires
+restoring the pre-deploy backup if a migration ever changed.
+
+### Backup and restore
+
+Take a backup **before the first production start over existing data and
+before every update**. PostgreSQL is the only stateful service that matters
+(Redis is cache-only with AOF; losing it only causes cache misses):
+
+```bash
+# Initial/manual backup (custom format, timestamped):
+docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres \
+  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc > "backup-$(date +%F-%H%M).dump"
+
+# Restore into the running database (destroys current contents — be sure):
+docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres \
+  pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists < backup-YYYY-MM-DD-HHMM.dump
+```
+
+Schedule the `pg_dump` via cron/systemd timer and copy dumps off-host.
+**Test a restore before you need it** (restore into a scratch database and
+boot the stack against it). Never use `docker compose down -v` in production:
+it deletes the `postgres-prod-data` volume.
+
+### Troubleshooting (production)
+
+| Symptom | Check |
+| --- | --- |
+| API exits immediately with a CORS message | `CORS_ALLOWED_ORIGINS` (or `Cors__AllowedOrigins`) unset — Production refuses localhost fallback by design |
+| Compose interpolation errors | A required variable in `.env.production` is missing/empty (`:?` guards fail fast) |
+| `/health/ready` 503 | `docker compose --env-file .env.production -f docker-compose.prod.yml logs api postgres redis`; check DB/Redis reachability and credentials |
+| Browser CORS errors | Origin must match exactly (scheme+host+port); the value is read at API startup — restart the API after changing it |
+| HTTPS redirects loop behind proxy | Set `TRUSTED_PROXY_IPS` to the proxy IP so `X-Forwarded-Proto` is honored |
 ## Verification status
 
 Latest verified snapshot (December 2026, branch-dues + load-test milestone): backend build 0 errors; backend unit tests 151 passed; live PostgreSQL/Redis integration tests 55 passed; frontend unit tests 21 passed; frontend lint and production build passed; Playwright E2E 30 passed. These are point-in-time results, not guarantees for future changes. The concurrency tests assert correctness invariants (gapless receipts, exact success/failure counts). A measured k6 baseline now exists — see “k6 Load Test” below — but it is a single-host Docker measurement, not a production capacity claim.
