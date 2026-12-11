@@ -15,7 +15,7 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function Students() {
-  const { selectedBranch, selectedBranchId } = useBranch();
+  const { selectedBranch } = useBranch();
   const navigate = useNavigate();
 
   const [searchInput, setSearchInput] = useState('');
@@ -36,14 +36,18 @@ export function Students() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  // Intentionally NOT scoped to the currently selected branch: this page
+  // lists all admitted students (the "Admitted branch" column shows each
+  // student's own branch). Scoping to the selected branch hid every student
+  // whenever the auto-selected branch had none, despite students existing
+  // in other branches.
   const fetchStudents = useCallback(async (): Promise<PagedResponse<StudentListItem>> => {
     return searchStudents({
-      branchId: selectedBranchId ?? undefined,
       search: appliedSearch || undefined,
       page,
       pageSize,
     });
-  }, [selectedBranchId, appliedSearch, page, pageSize]);
+  }, [appliedSearch, page, pageSize]);
 
   const { data, loading, error, reload } = useAsyncData(fetchStudents);
   const students = data?.items ?? [];
