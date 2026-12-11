@@ -62,9 +62,12 @@ services:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ASPNETCORE_URLS: http://0.0.0.0:8080
       # Service names below are the Compose service names — they resolve on
-      # the internal Docker network regardless of host ports.
-      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-ledger};Maximum Pool Size=50
-      ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-change-me-dev-only},abortConnect=false
+      # the internal Docker network regardless of host ports. These are the
+      # application's preferred connection-string environment variables
+      # (ConnectionStrings:Postgres / Redis:ConnectionString), constructed
+      # here from the POSTGRES_*/REDIS_PASSWORD values in the root .env.
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-ledger};Maximum Pool Size=50
+      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD:-change-me-dev-only},abortConnect=false
       # Startup migrations on by default so a fresh clone runs as-is (set DATABASE_AUTO_MIGRATE=false to manage migrations manually).
       Database__AutoMigrate: ${DATABASE_AUTO_MIGRATE:-true}
     ports:
