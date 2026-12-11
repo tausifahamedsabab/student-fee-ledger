@@ -1347,6 +1347,13 @@ public class ApiEndpointTests
         var dhakaToday = DhakaDay.GetDhakaDate(DateTimeOffset.UtcNow);
         var receivedAtDhaka = new DateTimeOffset(
             dhakaToday.ToDateTime(new TimeOnly(0, 30)), TimeSpan.FromHours(6));
+        // Run between 00:00 and 00:30 Dhaka, 00:30 today is still in the
+        // future and the API correctly rejects it; clamp to now (still
+        // today in Dhaka, so the day-boundary assertions below hold).
+        if (receivedAtDhaka > DateTimeOffset.UtcNow)
+        {
+            receivedAtDhaka = DateTimeOffset.UtcNow;
+        }
 
         var response = await client.PostAsJsonAsync(
             "/api/payments",
