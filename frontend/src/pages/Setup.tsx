@@ -5,6 +5,7 @@ import {
   createCourse,
   createProgram,
   getPrograms,
+  setProgramActive,
   updateCourseFee,
 } from '../api/services';
 import type { Program, ProgramCourse } from '../api/types';
@@ -37,9 +38,10 @@ export function Setup() {
   const { branches, selectedBranchId, selectBranch, reloadBranches } = useBranch();
   const toast = useToast();
 
-  // Programs with embedded courses (real API)
+  // Programs with embedded courses (real API). The main list shows active
+  // programs only; archived ones live in their own collapsed section below.
   const fetchPrograms = useCallback(async (): Promise<Program[]> => {
-    return (await getPrograms({ pageSize: 100 })).items;
+    return (await getPrograms({ pageSize: 100, isActive: true })).items;
   }, []);
   const {
     data: programsData,
@@ -49,6 +51,16 @@ export function Setup() {
     setData: setProgramsData,
   } = useAsyncData(fetchPrograms);
   const programs = programsData ?? [];
+
+  const fetchArchivedPrograms = useCallback(async (): Promise<Program[]> => {
+    return (await getPrograms({ pageSize: 100, isActive: false })).items;
+  }, []);
+  const {
+    data: archivedProgramsData,
+    loading: archivedProgramsLoading,
+    reload: reloadArchivedPrograms,
+  } = useAsyncData(fetchArchivedPrograms);
+  const archivedPrograms = archivedProgramsData ?? [];
 
   const [selectedProgramId, setSelectedProgramId] = useState<string>('');
   const effectiveProgramId = selectedProgramId || programs[0]?.id || '';
@@ -295,6 +307,112 @@ export function Setup() {
     },
   ];
 
+  // Soft-archive / restore: the program (and all history) is preserved; it
+  // only moves between the active list and the Archived Programs section.
+  const handleToggleActive = async (program: Program) => {
+    try {
+      const updated = await setProgramActive(program.id, !program.isActive);
+      toast.success(
+        updated.isActive
+          ? `Program "${updated.name}" restored.`
+          : `Program "${updated.name}" archived. Existing students and payments are unaffected.`,
+      );
+      if (!updated.isActive && program.id === effectiveProgramId) {
+        setSelectedProgramId('');
+      }
+      void reloadPrograms();
+      void reloadArchivedPrograms();
+    } catch (toggleError) {
+      toast.error(getUserMessage(toggleError));
+    }
+  };
+
+  const renderProgramCard = (program: Program) => {
+    const expanded = expandedIds.has(program.id);
+    const programCourses = program.courses ?? [];
+    return (
+      <div
+        key={program.id}
+        className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest"
+      >
+        <button
+          type="button"
+          onClick={() => toggleProgram(program.id)}
+          aria-expanded={expanded}
+          className="flex w-full items-center justify-between gap-4 bg-surface-container-lowest px-6 py-4 text-left transition-colors duration-100 hover:bg-surface-container-low/60"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <MSIcon
+              name={expanded ? 'expand_more' : 'chevron_right'}
+              className="shrink-0 text-[20px] text-primary"
+            />
+            <span className="truncate font-headline text-title-md text-on-surface">{program.name}</span>
+            {program.id === effectiveProgramId ? (
+              <span className="hidden shrink-0 rounded-full bg-secondary-container px-2 py-0.5 font-label text-label-sm text-on-secondary-container sm:inline-flex">
+                Selected
+              </span>
+            ) : null}
+          </span>
+          <span className="shrink-0 font-label text-label-md text-on-surface-variant">
+            {programCourses.length} courses
+          </span>
+        </button>
+        {expanded ? (
+          <div className="border-t border-outline-variant">
+            <div className="flex items-center justify-end border-b border-outline-variant/60 px-6 py-2">
+              <button
+                type="button"
+                onClick={() => void handleToggleActive(program)}
+                className="font-label text-label-md text-primary hover:underline"
+              >
+                {program.isActive ? 'Archive program' : 'Restore program'}
+              </button>
+            </div>
+            <div className="w-full overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead className="border-b border-outline-variant bg-surface-container-low">
+                  <tr>
+                    <th className="px-6 py-2 font-label text-label-md text-on-surface-variant">Course name</th>
+                    <th className="px-6 py-2 text-right font-label text-label-md text-on-surface-variant">Fee (৳)</th>
+                    <th className="w-[140px] px-6 py-2 text-right font-label text-label-md text-on-surface-variant">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/60">
+                  {programCourses.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="px-6 py-4 font-body text-body-md text-on-surface-variant">
+                        No courses in this program yet — add one below.
+                      </td>
+                    </tr>
+                  ) : (
+                    programCourses.map((course) => (
+                      <tr key={course.id} className="transition-colors duration-100 hover:bg-surface-container-low/40">
+                        <td className="px-6 py-3 font-body text-body-md text-on-surface">{course.name}</td>
+                        <td className="px-6 py-3 text-right font-mono text-mono-md tabular-nums text-on-surface">
+                          {formatTaka(course.feeAmount)}
+                        </td>
+                        <td className="px-6 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openEditFee(program.id, course)}
+                            aria-label={`Edit fee for ${course.name}`}
+                            className="font-label text-label-md text-primary hover:underline"
+                          >
+                            Edit fee
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <PageContainer
       title="Setup"
@@ -352,86 +470,24 @@ export function Setup() {
             No programs yet. Create a program below, then add its courses.
           </p>
         ) : (
-          programs.map((program) => {
-            const expanded = expandedIds.has(program.id);
-            const programCourses = program.courses ?? [];
-            return (
-              <div
-                key={program.id}
-                className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleProgram(program.id)}
-                  aria-expanded={expanded}
-                  className="flex w-full items-center justify-between gap-4 bg-surface-container-lowest px-6 py-4 text-left transition-colors duration-100 hover:bg-surface-container-low/60"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <MSIcon
-                      name={expanded ? 'expand_more' : 'chevron_right'}
-                      className="shrink-0 text-[20px] text-primary"
-                    />
-                    <span className="truncate font-headline text-title-md text-on-surface">{program.name}</span>
-                    {program.id === effectiveProgramId ? (
-                      <span className="hidden shrink-0 rounded-full bg-secondary-container px-2 py-0.5 font-label text-label-sm text-on-secondary-container sm:inline-flex">
-                        Selected
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 font-label text-label-md text-on-surface-variant">
-                    {programCourses.length} courses
-                  </span>
-                </button>
-                {expanded ? (
-                  <div className="border-t border-outline-variant">
-                    <div className="w-full overflow-x-auto">
-                      <table className="w-full border-collapse text-left">
-                        <thead className="border-b border-outline-variant bg-surface-container-low">
-                          <tr>
-                            <th className="px-6 py-2 font-label text-label-md text-on-surface-variant">Course name</th>
-                            <th className="px-6 py-2 text-right font-label text-label-md text-on-surface-variant">Fee (৳)</th>
-                            <th className="w-[140px] px-6 py-2 text-right font-label text-label-md text-on-surface-variant">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-outline-variant/60">
-                          {programCourses.length === 0 ? (
-                            <tr>
-                              <td colSpan={3} className="px-6 py-4 font-body text-body-md text-on-surface-variant">
-                                No courses in this program yet — add one below.
-                              </td>
-                            </tr>
-                          ) : (
-                            programCourses.map((course) => (
-                              <tr key={course.id} className="transition-colors duration-100 hover:bg-surface-container-low/40">
-                                <td className="px-6 py-3 font-body text-body-md text-on-surface">{course.name}</td>
-                                <td className="px-6 py-3 text-right font-mono text-mono-md tabular-nums text-on-surface">
-                                  {formatTaka(course.feeAmount)}
-                                </td>
-                                <td className="px-6 py-3 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditFee(program.id, course)}
-                                    aria-label={`Edit fee for ${course.name}`}
-                                    className="font-label text-label-md text-primary hover:underline"
-                                  >
-                                    Edit fee
-                                  </button>
-                                </td>
-                              </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            );
-          }))}
+          programs.map(renderProgramCard))}
 
         <p className="px-1 font-body text-body-sm text-on-surface-variant">
-          Click a program card to expand or collapse its courses · {totalCourses} courses across {programs.length} programs
+          Click a program card to expand or collapse its courses · {totalCourses} courses across {programs.length} active programs
         </p>
+
+        {/* Archived programs: soft-hidden from active lists and admissions;
+            their courses, students, and payment history remain intact. */}
+        {!archivedProgramsLoading && archivedPrograms.length > 0 ? (
+          <details className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
+            <summary className="cursor-pointer px-6 py-4 font-headline text-title-md text-on-surface">
+              Archived Programs ({archivedPrograms.length})
+            </summary>
+            <div className="flex flex-col gap-4 border-t border-outline-variant p-4">
+              {archivedPrograms.map(renderProgramCard)}
+            </div>
+          </details>
+        ) : null}
 
         {/* Create program */}
         <form

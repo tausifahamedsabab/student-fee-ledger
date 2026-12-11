@@ -63,6 +63,7 @@ public sealed class ProgramService : IProgramService
     public async Task<PagedResult<ProgramDto>> ListAsync(
         int? page = null,
         int? pageSize = null,
+        bool? isActive = null,
         CancellationToken cancellationToken = default)
     {
         var paging = Pagination.Normalize(page, pageSize);
@@ -75,8 +76,31 @@ public sealed class ProgramService : IProgramService
             await _cache.SetAsync(CacheKeys.ProgramsAll, all, cancellationToken: cancellationToken);
         }
 
-        var pageItems = all.Skip(paging.Skip).Take(paging.Take).ToList();
-        return new PagedResult<ProgramDto>(pageItems, all.Count, paging.Page, paging.PageSize);
+        // Soft-archive filter applies to this list only; historical program
+        // lookups by id (students, dues, snapshots) are never filtered.
+        IReadOnlyList<ProgramDto> filtered = isActive is null
+            ? all
+            : all.Where(p => p.IsActive == isActive.Value).ToList();
+
+        var pageItems = filtered.Skip(paging.Skip).Take(paging.Take).ToList();
+        return new PagedResult<ProgramDto>(pageItems, filtered.Count, paging.Page, paging.PageSize);
+    }
+
+    public async Task<ProgramDto> SetActiveAsync(Guid id, bool isActive, CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+        {
+            throw AppValidationException.Single("id", "A non-empty program id is required.");
+        }
+
+        var program = await _programs.GetByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Program", id);
+
+        program.SetActive(isActive);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _cache.RemoveAsync(CacheKeys.ProgramsAll, cancellationToken);
+        return ProgramDto.From(program);
     }
 
     public async Task<ProgramDto> GetAsync(Guid id, CancellationToken cancellationToken = default)

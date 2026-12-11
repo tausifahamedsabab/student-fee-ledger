@@ -50,6 +50,12 @@ public sealed class AdmissionService : IAdmissionService
             var program = await _programs.GetByIdAsync(request.ProgramId, ct)
                 ?? throw new NotFoundException("Program", request.ProgramId);
 
+            if (!program.IsActive)
+            {
+                throw ValidationException.Single(
+                    "programId", "Program is archived and cannot accept new admissions.");
+            }
+
             var courses = new List<Course>(request.CourseIds.Count);
             foreach (var courseId in request.CourseIds)
             {

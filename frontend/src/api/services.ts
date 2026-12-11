@@ -62,14 +62,25 @@ export async function createBranch(request: CreateBranchRequest): Promise<Branch
   return apiClient.post<Branch>('/branches', request);
 }
 
-export async function getPrograms(params: PageParams = {}): Promise<PagedResponse<Program>> {
+export async function getPrograms(
+  params: PageParams & { isActive?: boolean } = {},
+): Promise<PagedResponse<Program>> {
   return apiClient.get<PagedResponse<Program>>(
-    withQuery('/programs', { page: params.page, pageSize: params.pageSize ?? 100 }),
+    withQuery('/programs', {
+      page: params.page,
+      pageSize: params.pageSize ?? 100,
+      isActive: params.isActive,
+    }),
   );
 }
 
 export async function createProgram(request: CreateProgramRequest): Promise<Program> {
   return apiClient.post<Program>('/programs', request);
+}
+
+/** Soft-archives (false) or restores (true) a program; nothing is deleted. */
+export async function setProgramActive(programId: string, isActive: boolean): Promise<Program> {
+  return apiClient.patch<Program>(`/programs/${programId}`, { isActive });
 }
 
 // ---------------------------------------------------------------------------

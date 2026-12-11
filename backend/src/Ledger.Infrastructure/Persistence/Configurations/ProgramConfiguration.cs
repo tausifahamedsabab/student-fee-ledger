@@ -22,6 +22,10 @@ public sealed class ProgramConfiguration : IEntityTypeConfiguration<Program>
             .HasColumnName("created_at")
             .HasColumnType("timestamptz")
             .IsRequired();
+        builder.Property(x => x.IsActive)
+            .HasColumnName("is_active")
+            .IsRequired()
+            .HasDefaultValue(true);
 
         builder.HasMany(x => x.Courses)
             .WithOne(x => x.Program)

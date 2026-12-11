@@ -51,7 +51,9 @@ export function Admission() {
   const [recentAdmissions, setRecentAdmissions] = useState<AdmissionResponse[]>([]);
 
   const fetchPrograms = useCallback(async (): Promise<Program[]> => {
-    return (await getPrograms({ pageSize: 100 })).items;
+    // New admissions only offer active programs (archived ones stay visible
+    // on existing student records).
+    return (await getPrograms({ pageSize: 100, isActive: true })).items;
   }, []);
   const { data: programsData, loading: loadingPrograms, error: programsError, reload: reloadPrograms } =
     useAsyncData(fetchPrograms);

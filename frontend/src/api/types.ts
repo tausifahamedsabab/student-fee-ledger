@@ -53,6 +53,8 @@ export interface Program {
   name: string;
   /** Courses embedded by the backend program responses. */
   courses: ProgramCourse[];
+  /** False for soft-archived programs (hidden from active lists/admissions). */
+  isActive: boolean;
 }
 
 export interface CreateProgramCourseRequest {

@@ -26,17 +26,23 @@ public sealed record ProgramCourseResponse(Guid Id, string Name, long FeeAmount)
 public sealed record ProgramResponse(
     Guid Id,
     string Name,
-    IReadOnlyList<ProgramCourseResponse> Courses)
+    IReadOnlyList<ProgramCourseResponse> Courses,
+    bool IsActive = true)
 {
     public static ProgramResponse From(Ledger.Domain.Entities.Program program)
         => new(
             program.Id,
             program.Name,
-            program.Courses.Select(ProgramCourseResponse.From).ToList());
+            program.Courses.Select(ProgramCourseResponse.From).ToList(),
+            program.IsActive);
 
     public static ProgramResponse From(ProgramDto program)
         => new(
             program.Id,
             program.Name,
-            program.Courses.Select(ProgramCourseResponse.From).ToList());
+            program.Courses.Select(ProgramCourseResponse.From).ToList(),
+            program.IsActive);
 }
+
+/// <summary>Soft-archive (false) or restore (true) a program; nothing is deleted.</summary>
+public sealed record UpdateProgramStatusRequest(bool IsActive);

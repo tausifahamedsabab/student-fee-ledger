@@ -45,9 +45,13 @@ public sealed class CourseService : ICourseService
             throw AppValidationException.FromFailures(validation.Errors);
         }
 
-        if (await _programs.GetByIdAsync(request.ProgramId, cancellationToken) is null)
+        var program = await _programs.GetByIdAsync(request.ProgramId, cancellationToken)
+            ?? throw new NotFoundException("Program", request.ProgramId);
+
+        if (!program.IsActive)
         {
-            throw new NotFoundException("Program", request.ProgramId);
+            throw AppValidationException.Single(
+                "programId", "Cannot add a course to an archived program.");
         }
 
         var course = Course.Create(request.ProgramId, request.Name, request.FeeAmount);

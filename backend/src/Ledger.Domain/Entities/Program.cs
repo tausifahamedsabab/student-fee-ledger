@@ -3,13 +3,18 @@ using Ledger.Domain.Common;
 namespace Ledger.Domain.Entities;
 
 /// <summary>
-/// Required schema: programs(id, name, created_at).
+/// Required schema: programs(id, name, created_at, is_active).
 /// A program (e.g. a class level / course group) owns courses; students
 /// enroll in a program and subscribe to its courses at admission.
+/// Archiving (IsActive = false) only soft-hides the program from new
+/// admissions and setup lists; historical students, snapshots, and payments
+/// are never affected.
 /// </summary>
 public class Program : Entity
 {
     public string Name { get; private set; } = string.Empty;
+
+    public bool IsActive { get; private set; } = true;
 
     public DateTimeOffset CreatedAtUtc { get; private set; }
 
@@ -34,5 +39,10 @@ public class Program : Entity
     public void Rename(string name)
     {
         Name = Guard.RequireRequiredString(name, nameof(name), 200);
+    }
+
+    public void SetActive(bool isActive)
+    {
+        IsActive = isActive;
     }
 }

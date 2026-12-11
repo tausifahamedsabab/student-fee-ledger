@@ -29,10 +29,26 @@ public sealed class ProgramsController(IProgramService programs) : ControllerBas
     public async Task<ActionResult<PagedResponse<ProgramResponse>>> List(
         [FromQuery] int? page = null,
         [FromQuery] int? pageSize = null,
+        [FromQuery] bool? isActive = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await programs.ListAsync(page, pageSize, cancellationToken);
+        var result = await programs.ListAsync(page, pageSize, isActive, cancellationToken);
         return Ok(PagedResponse<ProgramResponse>.From(result, ProgramResponse.From));
+    }
+
+    /// <summary>
+    /// Soft-archives (isActive=false) or restores (isActive=true) a program.
+    /// The program, its courses, and all historical records are preserved;
+    /// archived programs are only excluded from active lists and admissions.
+    /// </summary>
+    [HttpPatch("{id:guid}")]
+    public async Task<ActionResult<ProgramResponse>> SetActive(
+        Guid id,
+        [FromBody] UpdateProgramStatusRequest request,
+        CancellationToken cancellationToken)
+    {
+        var program = await programs.SetActiveAsync(id, request.IsActive, cancellationToken);
+        return Ok(ProgramResponse.From(program));
     }
 
     [HttpGet("{id:guid}")]
