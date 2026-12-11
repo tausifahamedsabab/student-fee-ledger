@@ -136,6 +136,26 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     Predicate = check => check.Tags.Contains("ready"),
 });
 
+// Friendly root response: visiting "/" shows API status instead of 404. The
+// documentation link is included only when Swagger UI is enabled
+// (Development, matching the pipeline block above).
+app.MapGet("/", () =>
+{
+    var response = new Dictionary<string, object>
+    {
+        ["name"] = "Student Fee & Due Ledger API",
+        ["status"] = "running",
+        ["message"] = "Backend API is running successfully.",
+        ["health"] = "/health",
+    };
+    if (app.Environment.IsDevelopment())
+    {
+        response["documentation"] = "/swagger";
+    }
+
+    return Results.Ok(response);
+});
+
 // Optional startup migrations (deployment-time only; default off).
 // Set Database__AutoMigrate=true in the environment (the production
 // Compose file does) to apply EF migrations before serving traffic.
