@@ -1,32 +1,20 @@
 /**
  * Typed fetch client for the Student Fee Ledger API.
  *
- * Base URL comes from `VITE_API_BASE_URL` (see `.env.example`; required in
- * production — e.g. set on Vercel to the deployed API origin + `/api`).
- * In development builds only, it falls back to the local backend
- * (`http://localhost:8080/api`). Production builds never hardcode a
- * localhost URL: without the env var they use the relative `/api` path.
+ * The API base URL comes from the centralized environment configuration
+ * (`apiBaseUrl` in `./env`, sourced from `VITE_API_BASE_URL` — see
+ * `frontend/.env.example`). Every request in the app goes through this
+ * client, so the env var is the single source of truth for the backend
+ * origin.
  *
  * Every non-2xx response is expected to be RFC 7807 ProblemDetails and is
  * thrown as an `ApiProblemError` (see `errorMapping.ts`).
  */
 
 import { toApiProblemError, toNetworkError } from './errorMapping';
+import { apiBaseUrl } from './env';
 
-const envBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
-const fallbackBaseUrl = import.meta.env.DEV ? 'http://localhost:8080/api' : '/api';
-
-/**
- * Normalise the configured base URL: `.env.example` sets the bare API origin
- * (`http://localhost:8080`) while deployed environments may include the
- * `/api` prefix already — accept both by appending `/api` when missing.
- */
-function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.replace(/\/+$/, '');
-  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
-}
-
-export const apiBaseUrl: string = normalizeBaseUrl(envBaseUrl || fallbackBaseUrl);
+export { apiBaseUrl };
 
 export interface ApiRequestOptions {
   signal?: AbortSignal;
