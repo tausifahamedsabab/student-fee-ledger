@@ -35,7 +35,10 @@ It pairs a .NET 10 API (EF Core + PostgreSQL + Redis cache) with a React 18 + Ty
 ```bash
 cp .env.example .env       # development-only placeholder credentials; never commit a filled .env
 docker compose up -d --build
+curl http://localhost:8080/health   # expect HTTP 200 once the API is ready
 ```
+
+The API listens on `http://0.0.0.0:8080` inside its container and is published on the host as `127.0.0.1:8080:8080` (loopback only), so from the host it is always at `http://localhost:8080`. PostgreSQL and Redis are reached by the API over the internal Compose network (`postgres:5432`, `redis:6379`); in this development stack their host ports are additionally bound to `127.0.0.1` only for local tools/tests — never `0.0.0.0` — and in `docker-compose.prod.yml` they publish no host ports at all. The API service healthcheck probes `http://localhost:8080/health` from inside the container.
 
 The development Compose stack runs EF migrations automatically at API startup (`DATABASE_AUTO_MIGRATE=true` by default), so a fresh clone works as-is; set it to `false` to manage migrations manually with `dotnet ef database update` (see `DECISIONS.md`).
 ### Option B — backend on the host
@@ -74,7 +77,7 @@ On first run (no branches exist) every page shows a “No branches yet” empty 
 | `Cors__AllowedOrigins` | Comma-separated browser origins (highest precedence) | Optional | See `CORS_ALLOWED_ORIGINS`, then `Cors:AllowedOrigins` in appsettings (localhost Vite origins) | No |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins (deployment interop name) | Optional | See above | No |
 | `ASPNETCORE_ENVIRONMENT` | Environment name; Swagger/OpenAPI only in `Development` | Optional | Compose dev: `Development`; prod: `Production` | No |
-| `ASPNETCORE_URLS` | Listen URLs | Optional | Compose/Dockerfile: `http://+:8080`; `dotnet run` uses launchSettings (`http://localhost:8080`) | No |
+| `ASPNETCORE_URLS` | Listen URLs | Optional | Compose/Dockerfile: `http://0.0.0.0:8080`; `dotnet run` uses launchSettings (`http://localhost:8080`) | No |
 | `LEDGER_CONNECTION_STRING` | EF Core tools only (`dotnet ef …`) | Required only to apply migrations | Design-time placeholder without credentials (migration generation works offline) | Yes |
 
 ### Frontend (Vite, build-time)
@@ -91,8 +94,7 @@ On first run (no branches exist) every page shows a “No branches yet” empty 
 | `POSTGRES_PASSWORD` | PostgreSQL password | Prod Compose: **required** | `ledger` (dev placeholder) | **Yes** |
 | `POSTGRES_PORT` | Host-published PostgreSQL port (dev only) | Optional | `5432` | No |
 | `REDIS_PASSWORD` | Redis password | Prod Compose: **required** | `change-me-dev-only` (dev placeholder) | **Yes** |
-| `REDIS_PORT` | Host-published Redis port (dev only) | Optional | `6379` | No |
-| `API_PORT` | Host-published API port | Optional | `8080` | No |
+| `REDIS_PORT` | Host-published Redis port (dev only, loopback-bound) | Optional | `6379` | No |
 | `ASPNETCORE_ENVIRONMENT` | API environment in Compose | Optional | `Development` (dev file) | No |
 | `DATABASE_AUTO_MIGRATE` | Startup migrations in dev Compose | Optional | `false` | No |
 
@@ -296,7 +298,6 @@ cp .env.production.example .env.production
 | `REDIS_PASSWORD` | Yes | **Yes** | Redis password |
 | `CORS_ALLOWED_ORIGINS` | Yes — the API refuses to start in Production without it | No | Exact frontend origin(s), comma-separated, no trailing slash |
 | `POSTGRES_DB` / `POSTGRES_USER` | Yes | No | Database name / user |
-| `API_PORT` | No (default `8080`, loopback-bound) | No | Host port the reverse proxy forwards to |
 | `TRUSTED_PROXY_IPS` | Recommended | No | Proxy IP(s) whose `X-Forwarded-*` headers are trusted (`127.0.0.1` for same-host) |
 
 Fixed in `docker-compose.prod.yml`: `ASPNETCORE_ENVIRONMENT=Production`,
@@ -323,7 +324,7 @@ git checkout <release-commit-or-tag>
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
 
 # 5) Verify (from the server, then via the public HTTPS name):
-curl -fsS http://127.0.0.1:${API_PORT:-8080}/health
+curl -fsS http://127.0.0.1:8080/health
 curl -fsS https://api.your-domain.example/health/ready
 curl -s -o /dev/null -w '%{http_code}\n' https://api.your-domain.example/swagger/index.html   # expect 404
 # CORS: allowed origin gets Access-Control-Allow-Origin, others do not:
